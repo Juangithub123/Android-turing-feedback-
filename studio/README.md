@@ -31,9 +31,11 @@ En video: recortá el inicio y el fin, elegí 24, 30 o 60 fps y usá **Vista pre
 
 - **Seguimiento de punto:** **Elegir y trackear punto** abre el editor.
   - Tocá la imagen sobre lo que querés seguir. El recuadro chico es **lo que se sigue** y el punteado es el **área de búsqueda**; los dos se agrandan desde su esquina o con los deslizadores.
-  - **Trackear ▶** o **◀ Trackear** lo siguen hacia adelante o hacia atrás, a la vista. **Detener** lo frena cuando quieras; si se pierde, frena solo.
-  - **Línea de tiempo:** la altura es la confianza (turquesa bien, ámbar dudoso, línea roja sin punto) y los rombos son los puntos puestos a mano. **Ir a lo dudoso** salta al próximo tramo con problemas.
-  - **Para corregir:** andá a donde se corrió, arrastrá el punto (aparece una lupa) y volvé a **Trackear**: pisa lo que seguía hasta la próxima corrección. **Cortar ▶** y **◀ Cortar** borran desde el cuadro actual. Si algo lo tapa, avanzá hasta que reaparezca, marcalo y seguí: el hueco se completa en línea recta.
+  - **Keyframes (◆):** se agrega uno cada vez que movés el punto a mano, en cualquier momento del clip. Tocá un rombo en la línea de tiempo (o **‹ ◆** / **◆ ›**) para elegirlo; **Quitar ◆** lo borra.
+  - **Trackear ▶** o **◀ Trackear** siguen el punto a la vista hasta el próximo keyframe. **Trackear desde** elige el arranque: el **último ◆** que pusiste, el **◆ elegido** o el **cursor**. Solo se reemplaza lo que se va encontrando; lo demás queda como estaba.
+  - **Si se pierde:** **Seguir e interpolar** sigue buscando y, cuando lo reencuentra, completa el hueco (en curva o recta); **Frenar** se detiene ahí.
+  - **Línea de tiempo:** turquesa bien, ámbar dudoso, violeta interpolado, rojo sin punto. El rombo ámbar es desde donde va a arrancar. **Ir a lo dudoso** salta al próximo tramo con problemas.
+  - **Cortar ▶** y **◀ Cortar** borran desde el cuadro actual; **Deshacer** lo recupera.
   - **Marcador:** mira, esquinas o punto, con estela y etiqueta con coordenadas.
   - **Centrar encuadre:** el recorte sigue al punto (con suavizado). Necesita margen para moverse: si el punto se va lejos, la app avisa y sugiere subir el **Margen** o el **Zoom**.
 - **Estabilizar:** estima el movimiento de la cámara entre cuadros (traslación, giro y escala, descartando lo que se mueve distinto), lo suaviza y recorta para compensar el temblor.

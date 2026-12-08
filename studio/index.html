@@ -121,8 +121,8 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
 .edit-h b{flex:1;font-family:var(--display);font-weight:800;font-size:17px}
 .act:disabled{opacity:.35;cursor:default}
 #edTrackBox,#edObjsBox{display:flex;flex-direction:column;gap:10px}
-#edTrackBox[hidden],#edObjsBox[hidden],.act[hidden]{display:none}
-#tl{flex:none;width:100%;height:52px;border-radius:6px;touch-action:none;display:block}
+#edTrackBox[hidden],#edObjsBox[hidden],#edFromRow[hidden],.act[hidden]{display:none}
+#tl{flex:none;width:100%;height:60px;border-radius:6px;touch-action:none;display:block}
 #panel-edit .acts{gap:6px}
 #panel-edit .acts .act{padding:11px 9px}
 .transport{display:flex;align-items:center;gap:6px}
@@ -383,9 +383,12 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
     <div class="edit-h"><b id="edTitle">Punto</b><button class="act" id="edUndo">Deshacer</button><button class="act pri" id="edDone">Listo</button></div>
     <canvas id="tl" aria-label="Línea de tiempo"></canvas>
     <div class="transport"><button class="act" id="edPrev" aria-label="Un paso atrás">−1</button><button class="act" id="edPlay" aria-label="Reproducir o pausar">▶</button><button class="act" id="edNext" aria-label="Un paso adelante">+1</button><span id="edTime">0:00.0</span><button class="act w" id="edBadBtn">Ir a lo dudoso</button></div>
-    <div class="acts"><button class="act pri" id="edStop" hidden>■ Detener</button><button class="act" id="edBack">◀ Trackear</button><button class="act pri" id="edFwd">Trackear ▶</button><button class="act pri" id="edScan">Detectar todo el video</button><button class="act" id="edDrop">Quitar</button><button class="act" id="edCutB">◀ Cortar</button><button class="act" id="edCutF">Cortar ▶</button><button class="act" id="edZoom">Zoom 1×</button></div>
+    <div class="row" id="edFromRow"><div class="lab">Trackear desde</div><div class="chips" data-mchips="tfrom"></div></div>
+    <div class="acts"><button class="act pri" id="edStop" hidden>■ Detener</button><button class="act" id="edBack">◀ Trackear</button><button class="act pri" id="edFwd">Trackear ▶</button><button class="act pri" id="edScan">Detectar todo el video</button><button class="act" id="edDrop">Quitar</button><button class="act" id="edCutB">◀ Cortar</button><button class="act" id="edCutF">Cortar ▶</button><button class="act" id="edKeyP" aria-label="Keyframe anterior">‹ ◆</button><button class="act" id="edKeyN" aria-label="Keyframe siguiente">◆ ›</button><button class="act" id="edKeyX">Quitar ◆</button><button class="act" id="edZoom">Zoom 1×</button></div>
     <p class="note" id="edNote" role="status">—</p>
     <div id="edTrackBox">
+      <div class="row"><div class="lab">Si se pierde</div><div class="chips" data-mchips="tlost"></div></div>
+      <div class="row"><div class="lab">Interpolar huecos en</div><div class="chips" data-mchips="tgap"></div></div>
       <div class="grid2">
         <div class="row"><div class="lab">Tamaño punto <b data-mv="tbox"></b></div><input type="range" data-mk="tbox" min="0.03" max="0.4" step="0.005"></div>
         <div class="row"><div class="lab">Área búsqueda <b data-mv="tsearch"></b></div><input type="range" data-mk="tsearch" min="1.5" max="8" step="0.1"></div>
@@ -996,7 +999,7 @@ function drawClones(x,W,H,buf,i,curCut,c){
 }
 
 /* ---------- movimiento: seguimiento de punto, cámara (estabilizar / hyperlapse) y manchas ---------- */
-const MDEF={tbox:0.1,tsearch:4,tmin:0.55,trate:15,lock:false,lockSmooth:0.4,marker:true,mstyle:"reticle",trail:1.2,mtext:"",stab:false,stabSmooth:0.5,margin:0.12,speed:1,blend:0};
+const MDEF={tfrom:"last",tlost:"go",tgap:"smooth",tbox:0.1,tsearch:4,tmin:0.55,trate:15,lock:false,lockSmooth:0.4,marker:true,mstyle:"reticle",trail:1.2,mtext:"",stab:false,stabSmooth:0.5,margin:0.12,speed:1,blend:0};
 function motionOf(it){ if(!it.motion) it.motion=deep(MDEF); return it.motion; }
 const needsCam=m=>!!m.stab;
 function analysisStep(m){ return m.speed>1?m.speed/G.fps:1/G.fps; }
@@ -1326,7 +1329,7 @@ function drawBlobs(x,W,H,b,seed){
 // it.track: una muestra cada `step` segundos de TODO el video (no del tramo), así recortar o cambiar la velocidad no lo invalida.
 // x,y en píxeles del original (NaN = sin punto), s = confianza 0–1, key = 1 si el punto lo puso la persona.
 const TR=16, gridT=(it,k,step)=>Math.min(k*step+0.002,it.dur-0.01), gridK=(t,step)=>Math.round((t-0.002)/step);
-function newTrack(it,step){ const n=Math.max(2,Math.floor((it.dur-0.02)/step)+1); return {step,n,x:new Float32Array(n).fill(NaN),y:new Float32Array(n).fill(NaN),s:new Float32Array(n),key:new Uint8Array(n),rev:0}; }
+function newTrack(it,step){ const n=Math.max(2,Math.floor((it.dur-0.02)/step)+1); return {step,n,x:new Float32Array(n).fill(NaN),y:new Float32Array(n).fill(NaN),s:new Float32Array(n),key:new Uint8Array(n),last:-1,rev:0}; }
 function trackOf(it){
   const step=1/motionOf(it).trate; let T=it.track; if(T&&Math.abs(T.step-step)<1e-6) return T;
   const N=newTrack(it,step);
@@ -1335,19 +1338,26 @@ function trackOf(it){
       if(u<0.01||isNaN(T.x[b])){ if(u<0.5){ N.x[k]=T.x[a]; N.y[k]=T.y[a]; N.s[k]=T.s[a]; } }
       else if(!isNaN(T.x[a])){ N.x[k]=T.x[a]+(T.x[b]-T.x[a])*u; N.y[k]=T.y[a]+(T.y[b]-T.y[a])*u; N.s[k]=Math.min(T.s[a],T.s[b]); } }
     for(let k=0;k<T.n;k++) if(T.key[k]){ const j=Math.min(N.n-1,Math.round(k*T.step/step)); N.key[j]=1; N.x[j]=T.x[k]; N.y[j]=T.y[k]; N.s[j]=1; }
-    N.rev=T.rev+1; }
+    N.last=T.last<0?-1:Math.min(N.n-1,Math.round(T.last*T.step/step)); N.rev=T.rev+1; }
   return it.track=N;
 }
 const hasTrack=it=>!!trackA(it);
 // recorrido listo para usar: los huecos se interpolan y las puntas quedan quietas. Misma forma que espera trackAt.
 function trackA(it){
-  const T=it.track; if(!T) return null; if(T.A&&T.A.rev===T.rev) return T.A.track?T.A:null;
+  const T=it.track; if(!T) return null; const gap=motionOf(it).tgap; if(T.A&&T.A.rev===T.rev&&T.A.gap===gap) return T.A.track?T.A:null;
   const n=T.n, x=Float32Array.from(T.x), y=Float32Array.from(T.y), times=new Float64Array(n); let last=-1;
+  // velocidad (por muestra) con la que el punto entra o sale de un hueco, promediada en ~0,3 s
+  const R3=Math.max(1,Math.round(0.3/T.step)), vel=(k,d)=>{ let j=k; while(Math.abs(j-k)<R3&&j+d>=0&&j+d<n&&!isNaN(T.x[j+d])) j+=d; return j===k?null:[(T.x[k]-T.x[j])/(k-j),(T.y[k]-T.y[j])/(k-j)]; };
   for(let k=0;k<n;k++){ times[k]=k*T.step; if(isNaN(T.x[k])) continue;
-    for(let j=last+1;j<k;j++){ const u=last<0?1:(j-last)/(k-last), a=last<0?k:last; x[j]=T.x[a]+(T.x[k]-T.x[a])*u; y[j]=T.y[a]+(T.y[k]-T.y[a])*u; }
+    if(last>=0&&k-last>1){ const g=k-last, dx=T.x[k]-T.x[last], dy=T.y[k]-T.y[last]; let a=null, b=null;
+      if(gap==="smooth"){ const lim=v=>{ if(!v) return [dx,dy]; const q=[v[0]*g,v[1]*g], h=Math.hypot(...q), mx=2*Math.hypot(dx,dy)+0.05*Math.min(it.w,it.h); return h>mx?[q[0]*mx/h,q[1]*mx/h]:q; }; a=lim(vel(last,-1)); b=lim(vel(k,1)); }
+      else a=b=[dx,dy]; // Hermite con esas velocidades = línea recta
+      for(let j=last+1;j<k;j++){ const u=(j-last)/g, h1=u*u*(3-2*u), h2=u*(1-u)*(1-u), h3=u*u*(u-1);
+        x[j]=T.x[last]+dx*h1+a[0]*h2+b[0]*h3; y[j]=T.y[last]+dy*h1+a[1]*h2+b[1]*h3; } }
+    else if(last<0) for(let j=0;j<k;j++){ x[j]=T.x[k]; y[j]=T.y[k]; }
     last=k; }
   for(let j=last+1;last>=0&&j<n;j++){ x[j]=T.x[last]; y[j]=T.y[last]; }
-  T.A={rev:T.rev,times,step:T.step,sc:1,track:last>=0?{x,y}:null,cache:{}};
+  T.A={rev:T.rev,gap,first:T.x.findIndex(v=>!isNaN(v)),last,times,step:T.step,sc:1,track:last>=0?{x,y}:null,cache:{}};
   return last>=0?T.A:null;
 }
 function gridRange(it,step,n){ const a=Math.max(0,Math.ceil(it.trim[0]/step-1e-3)), b=Math.min(n-1,Math.floor((it.trim[1]-1e-3)/step)); return [a,Math.max(a,b)]; }
@@ -1394,7 +1404,8 @@ function seekPoint(src,it,S,px,py,sc,ratio){
 async function trackRun(it,k0,dir,onFrame,stopped){
   const T=trackOf(it), m=motionOf(it), [ka,kb]=gridRange(it,T.step,T.n), box=m.tbox*Math.min(it.w,it.h), sc=(2*TR+1)/box;
   let end=dir>0?kb:ka; for(let k=k0+dir;dir>0?k<=kb:k>=ka;k+=dir) if(T.key[k]){ end=k-dir; break; }
-  for(let k=k0+dir;dir>0?k<=end:k>=end;k+=dir){ T.x[k]=T.y[k]=NaN; T.s[k]=0; } T.rev++;
+  // nada se borra por adelantado: cada muestra se reemplaza recién cuando se la encuentra
+  const go=m.tlost==="go"; let gaps=0;
   await seekV(gridT(it,k0,T.step));
   let pos=[T.x[k0],T.y[k0]], vel=[0,0], lost=0, firstLost=k0; const t0=tplAt(video,it,pos[0],pos[1],sc), S={A:t0,K:t0}; S.A={f:{...t0.f,p:t0.f.p.slice()},c:{...t0.c,p:t0.c.p.slice()}};
   const flat=t0.f.sd<0.03;
@@ -1402,19 +1413,22 @@ async function trackRun(it,k0,dir,onFrame,stopped){
     if(stopped()) return {why:"stop",k:k-dir,flat};
     await seekV(gridT(it,k,T.step));
     const pr=[pos[0]+vel[0],pos[1]+vel[1]], f=seekPoint(video,it,S,pr[0],pr[1],sc,Math.min(10,m.tsearch*(1+0.15*lost)));
-    if(f.score>=m.tmin&&f.x>=0&&f.y>=0&&f.x<=it.w&&f.y<=it.h){
+    const need=lost>3?Math.max(m.tmin+0.1,0.72):m.tmin; // para reengancharse después de perderlo hay que estar más seguro
+    if(f.score>=need&&f.x>=0&&f.y>=0&&f.x<=it.w&&f.y<=it.h){
+      if(lost){ gaps++; for(let j=firstLost;j!==k;j+=dir){ T.x[j]=T.y[j]=NaN; T.s[j]=0; } } // perdido y reencontrado: el hueco se interpola
       vel=lost?[0,0]:[(f.x-pos[0])*0.6+vel[0]*0.4,(f.y-pos[1])*0.6+vel[1]*0.4]; pos=[f.x,f.y]; lost=0;
       T.x[k]=f.x; T.y[k]=f.y; T.s[k]=f.score;
       const N=tplAt(video,it,f.x,f.y,sc);
       if(f.score>Math.max(0.7,m.tmin)) for(const l of ["f","c"]){ const a=S.A[l].p, b=N[l].p; let q=0; for(let i=0;i<a.length;i++){ a[i]=a[i]*0.8+b[i]*0.2; q+=a[i]*a[i]; } q=Math.sqrt(q)||1; for(let i=0;i<a.length;i++) a[i]/=q; }
       if(f.anchor<0.65&&f.score>0.85) S.K=N; // el objeto ya cambió mucho (se acercó, giró): ancla nueva
     } else { if(!lost) firstLost=k; lost++; vel=[vel[0]*0.6,vel[1]*0.6]; pos=[clamp(pr[0],0,it.w),clamp(pr[1],0,it.h)];
-      if(lost*T.step>0.6||lost>=12){ T.rev++; return {why:"lost",k:firstLost,flat}; } }
-    T.rev++; onFrame(k,f,pr);
+      if(!go&&(lost*T.step>0.6||lost>=12)){ T.rev++; return {why:"lost",k:firstLost,flat}; } }
+    T.rev++; onFrame(k,f,pr,lost);
     await new Promise(r=>setTimeout(r,0));
   }
-  if(lost) return {why:"lost",k:firstLost,flat};
-  return {why:end===(dir>0?kb:ka)?"end":"key",k:end,flat};
+  const atEnd=end===(dir>0?kb:ka); if(lost&&!atEnd){ gaps++; for(let j=firstLost;j!==end+dir;j+=dir){ T.x[j]=T.y[j]=NaN; T.s[j]=0; } T.rev++; return {why:"key",k:end,flat,gaps}; }
+  if(lost) return {why:go?"tail":"lost",k:firstLost,flat,gaps};
+  return {why:atEnd?"end":"key",k:end,flat,gaps};
 }
 
 /* ---------- objetos para clones: detectar, elegir y seguir antes de procesar ---------- */
@@ -1424,7 +1438,7 @@ const SUBCOL=["#ffb547","#4fd1c5","#ff6fae","#9ad94f","#8fa8ff","#ff7a4d","#e6e0
 const dc=document.createElement("canvas"), dcx=dc.getContext("2d");
 function objsOf(it){
   const m=motionOf(it), c=L.clones, step=clamp(m.speed/G.fps,0.1,0.2), lock=m.lock&&hasTrack(it);
-  const key=JSON.stringify([G.fmt,it.crop,c.conf,c.res,step,lock?[m.margin,m.lockSmooth,it.track.rev]:0]);
+  const key=JSON.stringify([G.fmt,it.crop,c.conf,c.res,step,lock?[m.margin,m.lockSmooth,m.tgap,it.track.rev]:0]);
   const o=it.objs||(it.objs={subs:[],nid:0,fr:new Map(),rev:0});
   if(o.key!==key){ o.key=key; o.step=step; o.fr=new Map(); o.rev++; }
   o.n=Math.max(2,Math.floor((it.dur-0.02)/step)+1); return o;
@@ -1487,13 +1501,13 @@ async function scanObjs(it,onFrame,stopped){
 }
 
 /* ---------- editor (punto y objetos): imagen con overlays, línea de tiempo, cortar / corregir / seguir ---------- */
-const ed={k:0,zoom:1,undo:[],run:false,stop:false,drag:null,cur:null,active:null,msg:"",want:null,seeking:false,det:false,again:false,live:null};
+const ed={key:-1,k:0,zoom:1,undo:[],run:false,stop:false,drag:null,cur:null,active:null,msg:"",want:null,seeking:false,det:false,again:false,live:null};
 const edStep=it=>editMode==="track"?trackOf(it).step:objsOf(it).step;
 const edRange=it=>editMode==="track"?gridRange(it,trackOf(it).step,trackOf(it).n):gridRange(it,objsOf(it).step,objsOf(it).n);
 function openEdit(mode){
   if(cur<0||items[cur].kind!=="vid"){ toast("Primero abrí un video."); return; }
   const it=items[cur]; video.pause(); picking=false; editMode=mode;
-  Object.assign(ed,{zoom:1,undo:[],run:false,stop:false,drag:null,cur:null,active:null,msg:"",want:null,live:null});
+  Object.assign(ed,{key:-1,zoom:1,undo:[],run:false,stop:false,drag:null,cur:null,active:null,msg:"",want:null,live:null});
   document.body.classList.add("editing"); $("panel-edit").scrollTop=0; history.pushState({ed:1},"");
   syncUI(); edGo(gridK(video.currentTime,edStep(it)));
 }
@@ -1535,7 +1549,7 @@ function edView(it){
   const sw=it.w/ed.zoom, sh=it.h/ed.zoom, p=ed.live||edPoint(it); return {cx:clamp(p.x,sw/2,it.w-sw/2),cy:clamp(p.y,sh/2,it.h-sh/2),sw,sh,angle:0};
 }
 function edPoint(it){ const T=trackOf(it), k=ed.k; if(!isNaN(T.x[k])) return {x:T.x[k],y:T.y[k],ok:true,s:T.s[k],key:!!T.key[k]};
-  const A=trackA(it); if(A) return {x:A.track.x[k],y:A.track.y[k],ok:false}; return {x:it.w/2,y:it.h/2,ok:false,none:true}; }
+  const A=trackA(it); if(A) return {x:A.track.x[k],y:A.track.y[k],ok:false,mid:k>A.first&&k<A.last}; return {x:it.w/2,y:it.h/2,ok:false,none:true}; }
 function edGeom(it,V,W,H){ const m=motionOf(it), p=ed.live||edPoint(it), o=toOut(V,W,H,p), b=m.tbox*Math.min(it.w,it.h)/2*W/V.sw, s=b*m.tsearch, q=edPx();
   const h=r=>({x:clamp(o.x+r,12*q,W-12*q),y:clamp(o.y+r,12*q,H-12*q)}); return {p,o,b,s,hb:h(b),hs:h(s)}; }
 function edPx(){ const r=view.getBoundingClientRect(); return 1/Math.max(0.01,Math.min(r.width/view.width,r.height/view.height)); } // px del lienzo por px de pantalla
@@ -1548,18 +1562,20 @@ function edText(x,s,X,Y,q,col,W){ x.font=`500 ${10.5*q}px "Martian Mono",ui-mono
   x.fillStyle="rgba(7,8,10,.82)"; x.fillRect(X,Y-9*q,w,18*q); x.fillStyle=col; x.fillText(s,X+5*q,Y+q*0.5); }
 const ampel=(s,m)=>s>=Math.max(0.75,m.tmin+0.1)?"#4fd1c5":"#ffb547";
 function drawEdTrack(x,it,V,W,H,q){
-  const g=edGeom(it,V,W,H), m=motionOf(it), T=trackOf(it), {o,b,s,p}=g, col=p.ok||ed.live?(p.key?"#ece8dd":ampel(p.s,m)):"#ff4d3d";
+  const g=edGeom(it,V,W,H), m=motionOf(it), T=trackOf(it), {o,b,s,p}=g, col=p.ok||ed.live?(p.key?"#ece8dd":ampel(p.s,m)):p.mid?"#c78bff":"#ff4d3d";
   // oscurecer lo que queda fuera del área de búsqueda
   x.fillStyle="rgba(7,8,10,.42)"; x.beginPath(); x.rect(0,0,W,H); x.rect(o.x-s,o.y-s,2*s,2*s); x.fill("evenodd");
   // recorrido alrededor de este momento
-  const n=Math.round(2/T.step); for(let k=Math.max(0,ed.k-n);k<=Math.min(T.n-1,ed.k+n);k++){ if(isNaN(T.x[k])) continue; const a=toOut(V,W,H,{x:T.x[k],y:T.y[k]});
+  const n=Math.round(2/T.step), PA=trackA(it); for(let k=Math.max(0,ed.k-n);k<=Math.min(T.n-1,ed.k+n);k++){
+    if(isNaN(T.x[k])){ if(PA&&k>PA.first&&k<PA.last){ const a=toOut(V,W,H,{x:PA.track.x[k],y:PA.track.y[k]}); x.globalAlpha=0.9-0.7*Math.abs(k-ed.k)/n; x.fillStyle="#c78bff"; x.fillRect(a.x-1.5*q,a.y-1.5*q,3*q,3*q); } continue; }
+    const a=toOut(V,W,H,{x:T.x[k],y:T.y[k]});
     x.globalAlpha=0.9-0.7*Math.abs(k-ed.k)/n; x.fillStyle=T.key[k]?"#ece8dd":ampel(T.s[k],m); const r=(T.key[k]?3.2:1.5)*q; x.fillRect(a.x-r,a.y-r,2*r,2*r); } x.globalAlpha=1;
   x.lineWidth=1.2*q; x.strokeStyle="rgba(236,232,221,.75)"; x.setLineDash([5*q,4*q]); x.strokeRect(o.x-s,o.y-s,2*s,2*s);
   x.strokeStyle=col; x.lineWidth=2*q; x.setLineDash(p.ok||ed.live?[]:[4*q,4*q]); x.strokeRect(o.x-b,o.y-b,2*b,2*b); x.setLineDash([]);
   x.beginPath(); const c=Math.min(b*0.5,9*q); x.moveTo(o.x-c,o.y); x.lineTo(o.x+c,o.y); x.moveTo(o.x,o.y-c); x.lineTo(o.x,o.y+c); x.lineWidth=1.4*q; x.stroke();
   if(!ed.run){ for(const [h,f] of [[g.hs,"#ece8dd"],[g.hb,col]]){ x.beginPath(); x.arc(h.x,h.y,6.5*q,0,7); x.fillStyle=f; x.fill(); x.lineWidth=2*q; x.strokeStyle="#07080a"; x.stroke(); } }
   edText(x,"ÁREA DE BÚSQUEDA",o.x-s,o.y-s-10*q,q,"#ece8dd",W);
-  edText(x,p.none?"TOCÁ QUÉ SEGUIR":p.ok||ed.live?(p.key?"PUESTO A MANO":Math.round(Math.max(0,p.s)*100)+"%"):"SIN PUNTO ACÁ",o.x-b,o.y+b+12*q,q,col,W);
+  edText(x,p.none?"TOCÁ QUÉ SEGUIR":p.ok||ed.live?(p.key?"PUESTO A MANO":Math.round(Math.max(0,p.s)*100)+"%"):p.mid?"INTERPOLADO":"SIN PUNTO ACÁ",o.x-b,o.y+b+12*q,q,col,W);
   if(ed.drag&&ed.drag.mode==="pt"){ // lupa: el dedo tapa el punto
     const R=52*q, lx=ed.drag.o.x<W/2?W-R-10*q:R+10*q, ly=R+10*q, z=3*W/V.sw; x.save(); x.beginPath(); x.arc(lx,ly,R,0,7); x.fillStyle="#000"; x.fill(); x.clip();
     x.setTransform(z,0,0,z,lx-p.x*z,ly-p.y*z); x.drawImage(video,0,0,it.w,it.h); x.restore();
@@ -1594,10 +1610,10 @@ function edBad(it,k){
 function drawTl(it){
   const q=Math.min(2,devicePixelRatio||1), W=Math.round(tl.clientWidth*q), H=Math.round(tl.clientHeight*q); if(!W) return; if(tl.width!==W||tl.height!==H){ tl.width=W; tl.height=H; }
   const x=tlx, [a,b]=edRange(it), n=b-a+1, p=8*q, w=W-2*p, X=k=>p+(k-a+0.5)/n*w, bw=Math.max(1,w/n); x.clearRect(0,0,W,H); x.fillStyle="rgba(232,226,210,.06)"; x.fillRect(p,0,w,H);
-  if(editMode==="track"){ const T=trackOf(it), m=motionOf(it), base=H-4*q, hh=H-18*q;
+  if(editMode==="track"){ const T=trackOf(it), m=motionOf(it), base=H-4*q, hh=H-22*q, PA=trackA(it), org=m.tfrom==="cursor"?-1:edOrigin(it);
     for(let c=0;c<w;c+=Math.max(bw,q)){ const k0=a+Math.floor(c/w*n), k1=Math.max(k0,Math.min(b,a+Math.ceil((c+q)/w*n)-1)); let s=1, gap=false; for(let k=k0;k<=k1;k++){ if(isNaN(T.x[k])) gap=true; else s=Math.min(s,T.s[k]); }
-      if(gap){ x.fillStyle="rgba(255,77,61,.5)"; x.fillRect(p+c,base-3*q,Math.max(bw,q)+0.5,3*q); } else { x.fillStyle=ampel(s,m); x.fillRect(p+c,base-hh*clamp(s,0.1,1),Math.max(bw,q)+0.5,hh*clamp(s,0.1,1)); } }
-    for(let k=a;k<=b;k++) if(T.key[k]){ const c=X(k), r=4.5*q; x.fillStyle="#ece8dd"; x.beginPath(); x.moveTo(c,2*q); x.lineTo(c+r,2*q+r); x.lineTo(c,2*q+2*r); x.lineTo(c-r,2*q+r); x.fill(); }
+      if(gap){ const mid=PA&&k0>=PA.first&&k1<=PA.last; x.fillStyle=mid?"#c78bff":"rgba(255,77,61,.5)"; x.fillRect(p+c,base-(mid?8:3)*q,Math.max(bw,q)+0.5,(mid?8:3)*q); } else { x.fillStyle=ampel(s,m); x.fillRect(p+c,base-hh*clamp(s,0.1,1),Math.max(bw,q)+0.5,hh*clamp(s,0.1,1)); } }
+    for(let k=a;k<=b;k++) if(T.key[k]){ const c=X(k), r=(k===org?6.5:4.5)*q; x.fillStyle=k===org?"#ffb547":"#ece8dd"; x.beginPath(); x.moveTo(c,2*q); x.lineTo(c+r,2*q+r); x.lineTo(c,2*q+2*r); x.lineTo(c-r,2*q+r); x.fill(); }
   } else { const o=objsOf(it), pick=L.clones.target==="pick", rows=pick?o.subs:[null], rh=Math.min(12*q,(H-12*q)/Math.max(1,rows.length));
     for(let k=a;k<=b;k++) if(o.fr.has(k)){ x.fillStyle="rgba(236,232,221,.45)"; x.fillRect(X(k)-bw/2,2*q,bw+0.5,3*q);
       if(!pick&&chooseDets(it,o.fr.get(k),k*o.step).length){ x.fillStyle="#ffb547"; x.fillRect(X(k)-bw/2,10*q,bw+0.5,rh*0.8); } }
@@ -1605,7 +1621,11 @@ function drawTl(it){
   const c=X(ed.k); x.fillStyle="#07080a"; x.fillRect(c-2*q,0,4*q,H); x.fillStyle="#fff"; x.fillRect(c-q,0,2*q,H);
 }
 let tlDown=false; const tlAt=e=>{ const it=items[cur], r=tl.getBoundingClientRect(), [a,b]=edRange(it); edGo(a+Math.floor(clamp((e.clientX-r.left-8)/(r.width-16),0,0.9999)*(b-a+1))); };
-tl.addEventListener("pointerdown",e=>{ if(ed.run) return; tlDown=true; tl.setPointerCapture(e.pointerId); video.pause(); ed.msg=""; tlAt(e); });
+tl.addEventListener("pointerdown",e=>{ if(ed.run) return; tlDown=true; tl.setPointerCapture(e.pointerId); video.pause(); ed.msg="";
+  if(editMode==="track"){ const it=items[cur], T=trackOf(it), r=tl.getBoundingClientRect(), [a,b]=edRange(it), w=r.width-16; let best=-1, bd=14; // tocar un rombo lo elige
+    if(e.clientY-r.top<24) for(let k=a;k<=b;k++) if(T.key[k]){ const d=Math.abs(r.left+8+(k-a+0.5)/(b-a+1)*w-e.clientX); if(d<bd){ bd=d; best=k; } }
+    if(best>=0){ ed.key=best; tlDown=false; edGo(best); return; } }
+  tlAt(e); });
 tl.addEventListener("pointermove",e=>{ if(tlDown) tlAt(e); });
 ["pointerup","pointercancel"].forEach(n=>tl.addEventListener(n,()=>{ tlDown=false; }));
 
@@ -1621,15 +1641,17 @@ function edDown(e){
   ed.drag={mode,o,V,id:e.pointerId,off:mode==="pt"&&near&&!g.p.none?{x:g.o.x-o.x,y:g.o.y-o.y}:{x:0,y:0},c:g.o};
   if(mode==="pt"){ edUndoPush(); ed.msg=""; edPut(it,o); }
 }
-function edPut(it,o){ const d=ed.drag, T=trackOf(it), p=toSrc(d.V,view.width,view.height,{x:o.x+d.off.x,y:o.y+d.off.y}), k=ed.k; T.x[k]=clamp(p.x,0,it.w); T.y[k]=clamp(p.y,0,it.h); T.s[k]=1; T.key[k]=1; T.rev++; dirty=true; }
+function edPut(it,o){ const d=ed.drag, T=trackOf(it), p=toSrc(d.V,view.width,view.height,{x:o.x+d.off.x,y:o.y+d.off.y}), k=ed.k; T.x[k]=clamp(p.x,0,it.w); T.y[k]=clamp(p.y,0,it.h); T.s[k]=1; T.key[k]=1; T.last=ed.key=k; T.rev++; dirty=true; }
 function edMove(e){
   const d=ed.drag; if(!d) return; const it=items[cur], m=motionOf(it), o=edXY(e);
-  if(d.mode==="tap") return; d.o=o; if(d.mode==="pt"){ edPut(it,o); return; }
+  if(d.mode==="tap") return; if(d.mode!=="pt"&&!d.moved){ if(Math.hypot(o.x-d.o.x,o.y-d.o.y)<6*edPx()) return; d.moved=true; } d.o=o; if(d.mode==="pt"){ edPut(it,o); return; }
   const r=Math.max(o.x-d.c.x,o.y-d.c.y,2)*d.V.sw/view.width*2/Math.min(it.w,it.h);
   if(d.mode==="box") m.tbox=clamp(r,0.03,0.4); else m.tsearch=clamp(r/m.tbox,1.5,8); dirty=true;
 }
 function edUp(e,ok){
-  const d=ed.drag; if(!d) return; ed.drag=null; dirty=true; if(d.mode==="tap"&&ok){ const o=edXY(e); if(Math.hypot(o.x-d.o.x,o.y-d.o.y)<14*edPx()) edTapObj(o,d.V); } syncUI();
+  const d=ed.drag; if(!d) return;
+  if(ok&&(d.mode==="box"||d.mode==="search")&&!d.moved){ d.off={x:0,y:0}; edUndoPush(); ed.msg=""; edPut(items[cur],d.o); } // tocar sin arrastrar siempre pone el punto
+  ed.drag=null; dirty=true; if(d.mode==="tap"&&ok){ const o=edXY(e); if(Math.hypot(o.x-d.o.x,o.y-d.o.y)<14*edPx()) edTapObj(o,d.V); } syncUI();
 }
 function edTapObj(o,V){
   const it=items[cur], {R,dets}=edDets(it); if(!R){ toast("Esperá un segundo: todavía está detectando.",1500); return; }
@@ -1646,6 +1668,15 @@ function edTapObj(o,V){
   ed.msg="";
 }
 
+/* keyframes: los puntos puestos a mano. De dónde arranca el trackeo lo decide m.tfrom */
+function edOrigin(it){
+  const T=trackOf(it), [a,b]=edRange(it), m=motionOf(it), ok=k=>k>=a&&k<=b&&!!T.key[k]; if(m.tfrom==="cursor") return ed.k;
+  if(m.tfrom==="sel") return ok(ed.key)?ed.key:ok(ed.k)?ed.k:-1;
+  if(ok(T.last)) return T.last; let best=-1; for(let k=a;k<=b;k++) if(T.key[k]&&(best<0||Math.abs(k-ed.k)<Math.abs(best-ed.k))) best=k; return best; }
+function edKeyJump(dir){ const it=items[cur]; if(ed.run) return; const T=trackOf(it), [a,b]=edRange(it); video.pause(); for(let k=ed.k+dir;k>=a&&k<=b;k+=dir) if(T.key[k]){ ed.key=k; ed.msg=""; edGo(k); return; } toast(dir>0?"No hay más keyframes adelante.":"No hay más keyframes atrás.",1500); }
+$("edKeyP").addEventListener("click",()=>edKeyJump(-1)); $("edKeyN").addEventListener("click",()=>edKeyJump(1));
+$("edKeyX").addEventListener("click",()=>{ const it=items[cur], T=trackOf(it), k=ed.k; if(ed.run||!T.key[k]) return; edUndoPush(); T.key[k]=0; T.x[k]=T.y[k]=NaN; T.s[k]=0; if(T.last===k) T.last=-1; if(ed.key===k) ed.key=-1; T.rev++; ed.msg=""; dirty=true; syncUI(); });
+
 /* botones del editor */
 $("edPrev").addEventListener("click",()=>{ if(!ed.run){ video.pause(); edGo(ed.k-1); } });
 $("edNext").addEventListener("click",()=>{ if(!ed.run){ video.pause(); edGo(ed.k+1); } });
@@ -1654,15 +1685,18 @@ $("edBadBtn").addEventListener("click",()=>{ if(ed.run) return; const it=items[c
   for(let i=1;i<=b-a+1;i++){ const k=a+(ed.k-a+i)%(b-a+1); if(edBad(it,k)&&(k===a||!edBad(it,k-1))){ ed.msg=""; edGo(k); return; } } toast("No hay tramos dudosos.",1800); });
 async function edTrack(dir){
   const it=items[cur]; if(ed.run||!it) return; const T=trackOf(it); video.pause();
-  if(isNaN(T.x[ed.k])){ toast("Acá no hay punto: tocá la imagen para ponerlo y seguí."); return; }
-  while(ed.seeking) await new Promise(r=>setTimeout(r,20));
+  const from=edOrigin(it);
+  if(from<0||isNaN(T.x[from])){ toast(motionOf(it).tfrom==="cursor"?"En el cursor no hay punto: tocá la imagen para ponerlo.":motionOf(it).tfrom==="sel"&&T.key.includes(1)?"Elegí un keyframe: tocá un rombo en la línea de tiempo.":"Todavía no hay keyframes: tocá la imagen para poner el punto."); return; }
+  ed.want=null; while(ed.seeking) await new Promise(r=>setTimeout(r,20));
   edUndoPush(); ed.run=true; ed.stop=false; ed.msg=""; wake(); edSync(); let r=null;
-  try{ r=await trackRun(it,ed.k,dir,(k,f,pr)=>{ ed.k=k; ed.live=isNaN(T.x[k])?{x:pr[0],y:pr[1],s:f.score}:null; drawEdit(it); $("edTime").textContent=fmtS(k*T.step); },()=>ed.stop); }
+  try{ ed.k=from; r=await trackRun(it,from,dir,(k,f,pr,lost)=>{ ed.k=k; ed.live=lost?{x:pr[0],y:pr[1],s:f.score}:null; drawEdit(it); $("edTime").textContent=fmtS(k*T.step); },()=>ed.stop); }
   catch(e){ console.error(e); toast("No se pudo seguir: "+(e.message||e),5000); }
   ed.run=false; ed.live=null; if(!r||!editMode) { syncUI(); return; }
   const low=r.flat?" El punto tiene poco contraste: probá con un borde o una esquina.":"";
+  const gp=r.gaps?" Se perdió "+r.gaps+(r.gaps===1?" vez":" veces")+" y se interpoló.":"";
   ed.msg=r.why==="lost"?"Se perdió en "+fmtS(r.k*T.step)+". Tocá la imagen donde está ahora y volvé a Trackear; si está tapado, avanzá hasta que reaparezca: el hueco se completa solo."+low
-    :r.why==="key"?"Llegó hasta la corrección que ya estaba.":r.why==="end"?(dir>0?"Llegó al final del tramo.":"Llegó al principio del tramo."):"Detenido. Si se corrió, volvé atrás, corregí el punto y seguí.";
+    :r.why==="key"?"Llegó hasta el keyframe que ya estaba."+gp:r.why==="end"?(dir>0?"Llegó al final del tramo.":"Llegó al principio del tramo.")+gp
+    :r.why==="tail"?"Desde "+fmtS(r.k*T.step)+" no lo volvió a encontrar."+gp+(isNaN(T.x[r.k])?" Poné un keyframe más "+(dir>0?"adelante":"atrás")+" y el hueco se interpola.":" Ahí quedó el trackeo que ya tenías.")+low:"Detenido. Si se corrió, volvé atrás, corregí el punto y seguí.";
   await edGo(r.k); syncUI();
 }
 $("edFwd").addEventListener("click",()=>edTrack(1)); $("edBack").addEventListener("click",()=>edTrack(-1));
@@ -1691,10 +1725,10 @@ $("edScan").addEventListener("click",async()=>{
 function edSync(){
   if(!editMode||cur<0) return; const it=items[cur], tr=editMode==="track", run=ed.run;
   $("edTitle").textContent=tr?"Punto":"Qué se clona"; $("edTrackBox").hidden=!tr; $("edObjsBox").hidden=tr; $("edTime").textContent=fmtS(ed.k*edStep(it)); $("edPlay").textContent=video.paused?"▶":"❚❚";
-  $("edUndo").disabled=run||!ed.undo.length; $("edStop").hidden=!run; $("edFwd").hidden=$("edBack").hidden=run||!tr; $("edScan").hidden=run||tr||!scanLeft(it); $("edZoom").hidden=!tr||run; $("edZoom").textContent="Zoom "+ed.zoom+"×";
+  $("edUndo").disabled=run||!ed.undo.length; $("edStop").hidden=!run; $("edFwd").hidden=$("edBack").hidden=run||!tr; $("edScan").hidden=run||tr||!scanLeft(it); $("edZoom").hidden=$("edKeyP").hidden=$("edKeyN").hidden=!tr||run; $("edFromRow").hidden=!tr; $("edKeyX").hidden=!tr||run||!trackOf(it).key[ed.k]; $("edZoom").textContent="Zoom "+ed.zoom+"×";
   const act=!tr&&ed.active!=null; $("edCutB").hidden=$("edCutF").hidden=run||(!tr&&!act); $("edDrop").hidden=run||!act;
   let s=ed.msg||(run&&tr?"Siguiendo… Si ves que se corre, tocá Detener, corregí y seguí.":"");
-  if(!s&&tr){ const T=trackOf(it), p=edPoint(it); s=p.none?"Tocá la imagen sobre lo que querés seguir. Conviene algo con contraste: un borde, una esquina, un cartel.":"Trackeado "+Math.round(trackCover(it)*100)+"% del tramo. "+(p.ok?"Arrastrá el punto para corregirlo acá.":"Acá no hay punto: tocá la imagen para ponerlo."); }
+  if(!s&&tr){ const T=trackOf(it), p=edPoint(it); s=p.none?"Tocá la imagen sobre lo que querés seguir. Conviene algo con contraste: un borde, una esquina, un cartel.":"Trackeado "+Math.round(trackCover(it)*100)+"% del tramo. "+(p.ok?"Arrastrá el punto para agregar un keyframe acá.":p.mid?"Acá está interpolado: arrastrá el punto si querés corregirlo.":"Acá no hay punto: tocá la imagen para ponerlo."); }
   if(!s&&!tr){ const o=objsOf(it), {R,dets}=edDets(it), n=R||dets.length?chooseDets(it,dets,gridT(it,ed.k,o.step)).length:0, left=scanLeft(it);
     s=act?"Elegido: "+COCO[(o.subs.find(q=>q.id===ed.active)||{cls:0}).cls]+". Podés quitarlo, o cortarlo si desde acá (o hasta acá) agarra otra cosa."
       :!R&&!dets.length?(ed.det?"Detectando…":"Sin objetos detectados en este cuadro.")
@@ -1737,7 +1771,7 @@ async function runAnalysis(it){
 }
 $("analyzeBtn").addEventListener("click",()=>{ if(cur<0) return; if(!motionOf(items[cur]).stab) toast("Se usa para Estabilizar: activalo primero."); else runAnalysis(items[cur]); });
 const MFMT={tbox:v=>(v*100).toFixed(0)+"%",tsearch:v=>v.toFixed(1)+"×",tmin:v=>Math.round(v*100)+"%",lockSmooth:v=>Math.round(v*100)+"%",stabSmooth:v=>Math.round(v*100)+"%",margin:v=>"+"+Math.round(v*100)+"%",trail:v=>v.toFixed(1)+" s",blend:v=>v?v+" cuadros":"no"};
-const MCHIPS={trate:[[5,"5"],[10,"10"],[15,"15"],[30,"30"]],mstyle:[["reticle","Mira"],["box","Esquinas"],["dot","Punto"]],speed:[[1,"Normal"],[2,"2×"],[4,"4×"],[8,"8×"],[12,"12×"],[16,"16×"]]};
+const MCHIPS={tfrom:[["last","Último ◆"],["sel","◆ elegido"],["cursor","Cursor"]],tlost:[["go","Seguir e interpolar"],["stop","Frenar"]],tgap:[["smooth","Curva"],["line","Recta"]],trate:[[5,"5"],[10,"10"],[15,"15"],[30,"30"]],mstyle:[["reticle","Mira"],["box","Esquinas"],["dot","Punto"]],speed:[[1,"Normal"],[2,"2×"],[4,"4×"],[8,"8×"],[12,"12×"],[16,"16×"]]};
 const curM=()=>cur>=0&&items[cur].kind==="vid"?motionOf(items[cur]):null;
 document.querySelectorAll("input[data-mk]").forEach(el=>{ const k=el.dataset.mk, lab=document.querySelector(`b[data-mv="${k}"]`);
   el.addEventListener("input",()=>{ const m=curM(); if(!m) return; m[k]=+el.value; paintRange(el); if(lab) lab.textContent=MFMT[k](+el.value); dirty=true; });
@@ -1747,7 +1781,7 @@ document.querySelectorAll("[data-m]").forEach(el=>{ const k=el.dataset.m; el.add
   bound.push(()=>{ const m=curM(); el.setAttribute("aria-checked",String(!!(m&&m[k]))); }); });
 document.querySelectorAll("[data-mchips]").forEach(el=>{ const k=el.dataset.mchips;
   for(const [v,label] of MCHIPS[k]){ const b=document.createElement("button"); b.className="chip"; b.textContent=label; b.dataset.v=v;
-    b.addEventListener("click",()=>{ const m=curM(); if(!m||ed.run) return; const t=ed.k*(k==="trate"&&editMode?edStep(items[cur]):1); if(k==="trate"&&editMode&&m[k]!==v) edUndoPush(); m[k]=v; dirty=true; if(k==="trate"&&editMode) edGo(Math.round(t*v)); syncUI(); }); el.appendChild(b); }
+    b.addEventListener("click",()=>{ const m=curM(); if(!m||ed.run) return; const t0=k==="trate"&&editMode?edStep(items[cur]):1, t=ed.k*t0; if(k==="trate"&&editMode&&m[k]!==v) edUndoPush(); m[k]=v; dirty=true; if(k==="trate"&&editMode){ if(ed.key>=0) ed.key=Math.round(ed.key*t0*v); edGo(Math.round(t*v)); } syncUI(); }); el.appendChild(b); }
   bound.push(()=>{ const m=curM(); el.querySelectorAll(".chip").forEach(b=>b.setAttribute("aria-pressed",String(!!m&&String(m[k])===b.dataset.v))); }); });
 document.querySelectorAll("input[data-mtext]").forEach(el=>{ const k=el.dataset.mtext; el.addEventListener("input",()=>{ const m=curM(); if(m){ m[k]=el.value; dirty=true; } });
   bound.push(()=>{ const m=curM(); if(m&&document.activeElement!==el) el.value=m[k]; }); });
@@ -1761,7 +1795,7 @@ function lockReach(it){
 }
 function motionNotes(it){
   const m=motionOf(it), has=hasTrack(it), cov=has?trackCover(it):0;
-  $("ptNote").textContent=has?"Trackeado "+Math.round(cov*100)+"% del tramo."+(cov<0.995?" Los huecos se completan en línea recta y las puntas quedan quietas.":""):"Sin punto. Abrí el editor, tocá lo que querés seguir y trackealo; si se pierde, lo corregís ahí mismo.";
+  $("ptNote").textContent=has?"Trackeado "+Math.round(cov*100)+"% del tramo."+(cov<0.995?" Los huecos se interpolan y las puntas quedan quietas.":""):"Sin punto. Abrí el editor, tocá lo que querés seguir y trackealo; si se pierde, lo corregís ahí mismo.";
   $("pickBtn").textContent=has?"Editar trackeo":"Elegir y trackear punto";
   const dur=Math.max(0,it.trim[1]-it.trim[0])/m.speed, need=needsCam(m);
   $("motionNote").textContent="Salida: "+dur.toFixed(1)+" s a "+G.fps+" fps"+(m.speed>1?" (×"+m.speed+", sin audio)":"")+". "+
