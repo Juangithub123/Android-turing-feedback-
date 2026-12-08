@@ -18,7 +18,7 @@ Cada carpeta tiene su propio README de uso (qué hace cada control). Este archiv
 - **Studio** es donde está el foco. YOLO y Vision quedaron como laboratorios: sus ideas se van pasando a Studio como capas.
 - Los caminos estéticos elegidos: **1 · visión de máquina / archivo**, **3 · cronofotografía**, **4 · analógico intervenido**, con el **desfase de tintas** del riso.
 - El usuario saca fotos y videos con la cámara normal y los procesa después. El tiempo real solo importa como vista previa. La exportación de video es cuadro por cuadro y puede tardar lo que necesite.
-- Todo lo de este README está unido en `main`, que es la rama que publica GitHub Pages.
+- Todo lo de este README está unido en `main`. **GitHub Pages hoy publica la rama `claude/yolo-overlay-web-app-uztf7r`**, no `main`: después de unir, hay que llevar esa rama al mismo commit (o cambiar la rama en Settings → Pages).
 - Studio ya se usa en un Android real y funciona bien. Los editores de punto y de objetos (los más nuevos) todavía se probaron solo en Chromium sin GPU (ver [Pruebas](#pruebas)).
 
 ---
@@ -108,7 +108,7 @@ La vista previa (`loop`) llama a `renderFrame` a resolución de pantalla; la exp
 
 ### Movimiento (pestaña de video)
 
-- **Punto** (`trackRun`): corre siempre denso sobre el original (5 a 30 muestras/s), **nunca** al paso del hyperlapse: a 16× eso era un cuadro cada medio segundo y el punto se perdía. Por muestra, `seekPoint` toma solo el área de búsqueda (`grabWin`, escalada según el tamaño del punto) y correlaciona a color, primero grueso y después fino con subpíxel. Usa dos plantillas: una que se adapta de a poco y un **ancla** (el punto puesto a mano) que corrige la deriva. Si la confianza baja de `tmin` durante 0,6 s se detiene y avisa. Para en el próximo punto puesto a mano.
+- **Punto** (`trackRun`): corre siempre denso sobre el original (5 a 30 muestras/s), **nunca** al paso del hyperlapse: a 16× eso era un cuadro cada medio segundo y el punto se perdía. Por muestra, `seekPoint` toma solo el área de búsqueda (`grabWin`, escalada según el tamaño del punto) y correlaciona a color, primero grueso y después fino con subpíxel. Usa dos plantillas: una que se adapta de a poco y un **ancla** (el punto puesto a mano) que corrige la deriva. Arranca en `edOrigin` (último keyframe, keyframe elegido o cursor, según `tfrom`) y para en el próximo keyframe. **No borra nada por adelantado:** cada muestra se reemplaza al encontrarla. Si la confianza baja de `tmin`, según `tlost` frena a los 0,6 s o sigue buscando; al reencontrarlo, el hueco queda en `NaN` y `trackA` lo interpola (curva Hermite o recta, `tgap`).
 - **Cámara** (`analyze`): busca cada cuadro un poco después de su inicio (`+0.002 s`; en el instante exacto a veces devuelve el cuadro anterior), lo pasa a gris a 360 px de lado corto (`grayFrame`) y compara 42 parches en grilla entre cuadros consecutivos, descarta atípicos por mediana y ajusta una **similitud** (traslación, giro, escala) por mínimos cuadrados (`frameMotion`).
 - Suavizado gaussiano con **reflexión impar** en los bordes (`gauss`) para que un paneo no quede atrasado al principio y al final.
 - **Estabilizar:** el encuadre se corre por la diferencia entre el movimiento real y el suavizado (`camAt`). **Centrar:** el centro del encuadre es el punto suavizado (`trackAt`). Los dos necesitan **margen**; `lockReach` avisa si el punto se sale de lo alcanzable.
