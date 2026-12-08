@@ -95,6 +95,7 @@ await page.click('[data-on="blobs"]');
 for (const src of ["bright", "dark", "range", "color", "sat", "edges", "motion"]) await page.click(`[data-chips="blobs.src"] .chip[data-v="${src}"]`);
 for (const f of ["invert", "pixel", "tint", "blur", "glitch", "zoom", "spot", "none"]) await page.click(`[data-chips="blobs.fill"] .chip[data-v="${f}"]`);
 await shot("layers");
+await page.click('[data-on="sort"]'); await page.waitForTimeout(300); await page.click('[data-on="sort"]');
 step("Studio: exportar foto");
 await page.click("#expBtn"); await page.waitForSelector("#result:not([hidden])", { timeout: 60000 });
 console.log("  " + await page.textContent("#resInfo")); await page.click("#resClose");
@@ -110,6 +111,13 @@ await page.click('[data-m="lock"]'); await page.click("#clearPt"); await page.cl
 await page.waitForFunction(() => /detectad/i.test(document.getElementById("edNote").textContent), null, { timeout: 120000 }).catch(() => fail("Studio", "el editor de objetos no detectó"));
 console.log("  " + await page.textContent("#edNote")); await shot("editor-objetos");
 await page.click("#edDone"); await page.waitForSelector("#panel-edit", { state: "hidden" }); await page.click('[data-on="clones"]');
+step("Studio: efectos de tiempo");
+await page.evaluate(() => document.querySelectorAll("#timeBox .layer").forEach(l => l.dataset.open = "true"));
+for (const k of ["motion", "slit", "tdisp", "trails"]) await page.click(`[data-on="${k}"]`);
+await page.click('[data-chips="tdisp.by"] .chip[data-v="motion"]');
+for (const [k, vs] of [["motion.ref", ["bg", "first", "ago"]], ["motion.view", ["mask", "now", "none", "accum"]], ["motion.bg", ["still", "black"]], ["slit.mode", ["slit", "map"]], ["trails.mode", ["long", "light", "max", "min", "move"]], ["trails.mask", ["still", "motion"]]])
+  for (const v of vs) { await page.click(`[data-chips="${k}"] .chip[data-v="${v}"]`); await page.waitForTimeout(150); }
+await shot("tiempo");
 step("Studio: video con estabilizar + hyperlapse 2× + Vigilancia");
 await page.click(".strip .thumb:nth-child(2)"); await page.waitForTimeout(1500);
 await page.click(".tab[data-tab=looks]"); await page.click(`.look:nth-child(${looks.indexOf("Vigilancia") + 1})`);

@@ -123,6 +123,9 @@ input[type=range].hue::-moz-range-track{height:6px;background:linear-gradient(to
 .lh span{display:flex;flex-direction:column;gap:3px}
 .lh small{font-weight:400;color:var(--muted);text-transform:none;letter-spacing:0;font-size:10px}
 
+#timeBox{display:flex;flex-direction:column;gap:12px}
+#timeBox[hidden],.sect[hidden]{display:none}
+
 /* editor de punto y objetos */
 body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hint{display:none!important}
 .panel.edit{height:min(46vh,380px);gap:10px}
@@ -261,6 +264,7 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
     <div class="layer" id="L-grade" data-open="false">
       <div class="layer-h"><button class="sw" role="switch" data-on="grade"><span>Revelado<small>exposición, contraste, color, tono partido</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
       <div class="layer-b">
+        <div class="row"><div class="lab">Aplicar en</div><div class="chips" data-chips="grade.mask"></div></div>
         <div class="grid2">
           <div class="row"><div class="lab">Exposición <b data-v="grade.exp"></b></div><input type="range" data-k="grade.exp" min="-1.5" max="1.5" step="0.01"></div>
           <div class="row"><div class="lab">Contraste <b data-v="grade.con"></b></div><input type="range" data-k="grade.con" min="-0.6" max="0.8" step="0.01"></div>
@@ -281,6 +285,7 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
     <div class="layer" id="L-film" data-open="false">
       <div class="layer-h"><button class="sw" role="switch" data-on="film"><span>Película<small>grano, halación, difusión, viñeta</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
       <div class="layer-b">
+        <div class="row"><div class="lab">Aplicar en</div><div class="chips" data-chips="film.mask"></div></div>
         <div class="grid2">
           <div class="row"><div class="lab">Grano <b data-v="film.grain"></b></div><input type="range" data-k="film.grain" min="0" max="1" step="0.01"></div>
           <div class="row"><div class="lab">Tamaño <b data-v="film.gsize"></b></div><input type="range" data-k="film.gsize" min="1" max="4" step="0.05"></div>
@@ -295,6 +300,7 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
     <div class="layer" id="L-riso" data-open="false">
       <div class="layer-h"><button class="sw" role="switch" data-on="riso"><span>Riso / desfase<small>tintas corridas, duotono, semitono</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
       <div class="layer-b">
+        <div class="row"><div class="lab">Aplicar en</div><div class="chips" data-chips="riso.mask"></div></div>
         <div class="row"><div class="lab">Modo</div><div class="chips" data-chips="riso.mode"></div></div>
         <div class="grid2">
           <div class="row"><div class="lab">Desfase <b data-v="riso.off"></b></div><input type="range" data-k="riso.off" min="0" max="24" step="0.5"></div>
@@ -310,6 +316,86 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
       </div>
     </div>
 
+    <div class="sect" id="timeSect"><b>Efectos de tiempo</b><span>solo video · se ven al reproducir</span></div>
+    <div id="timeBox">
+    <div class="layer" id="L-motion" data-open="false">
+      <div class="layer-h"><button class="sw" role="switch" data-on="motion"><span>Detección de movimiento<small>solo lo que se mueve, acumulado, máscara</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+      <div class="layer-b">
+        <p class="note">Compara cada cuadro con otro anterior. Lo que cambia es la <em>máscara de movimiento</em>: se ve acá o se usa en cualquier capa con <em>Aplicar en</em> (aunque esta capa esté apagada). Conviene un plano fijo o Estabilizar.</p>
+        <div class="row"><div class="lab">Comparar con</div><div class="chips" data-chips="motion.ref"></div></div>
+        <div class="row" data-when="motion.ref!first"><div class="lab">Tiempo comparado <b data-v="motion.cmp"></b></div><input type="range" data-k="motion.cmp" min="0.03" max="2" step="0.01"></div>
+        <div class="grid2"><div class="row"><div class="lab">Umbral <b data-v="motion.thr"></b></div><input type="range" data-k="motion.thr" min="0.01" max="0.6" step="0.005"></div><div class="row"><div class="lab">Suavidad <b data-v="motion.soft"></b></div><input type="range" data-k="motion.soft" min="0" max="0.4" step="0.01"></div><div class="row"><div class="lab">Limpiar ruido <b data-v="motion.clean"></b></div><input type="range" data-k="motion.clean" min="0" max="4" step="0.5"></div><div class="row"><div class="lab">Agrandar <b data-v="motion.grow"></b></div><input type="range" data-k="motion.grow" min="0" max="6" step="0.5"></div></div>
+        <button class="sw" role="switch" data-sw="motion.hole" data-when="motion.ref=ago">Ignorar el hueco que deja<i></i></button>
+        <button class="sw" role="switch" data-sw="motion.inf">Acumular sin borrar<i></i></button>
+        <div class="row" data-when="motion.inf=false"><div class="lab">Fade <b data-v="motion.fade"></b></div><input type="range" data-k="motion.fade" min="0.03" max="6" step="0.01"></div>
+        <div class="row"><div class="lab">Mostrar</div><div class="chips" data-chips="motion.view"></div></div>
+        <div class="row" data-when="motion.view!none"><div class="lab">Sobre</div><div class="chips" data-chips="motion.bg"></div></div>
+        <div class="row" data-when="motion.view=accum"><div class="lab">Al acumular</div><div class="chips" data-chips="motion.mix"></div></div>
+        <div class="row" data-when="motion.view=mask"><div class="lab">Color de la máscara</div><div class="chips" data-chips="motion.col"></div></div>
+        <div class="acts"><button class="act" id="fxReset">Empezar de nuevo</button></div>
+      </div>
+    </div>
+    <div class="layer" id="L-slit" data-open="false">
+      <div class="layer-h"><button class="sw" role="switch" data-on="slit"><span>Slit-scan<small>cada parte de la imagen muestra otro momento</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+      <div class="layer-b">
+        <div class="row"><div class="lab">Modo</div><div class="chips" data-chips="slit.mode"></div></div>
+        <div class="row"><div class="lab">Dirección</div><div class="chips" data-chips="slit.axis"></div></div>
+        <div class="row"><div class="lab">Duración <b data-v="slit.dur"></b></div><input type="range" data-k="slit.dur" min="0.1" max="4" step="0.05"></div>
+        <div class="row" data-when="slit.mode=slit"><div class="lab">Posición de la rendija <b data-v="slit.pos"></b></div><input type="range" data-k="slit.pos" min="0" max="1" step="0.01"></div>
+        <div class="row"><div class="lab">Franjas <b data-v="slit.bands"></b></div><input type="range" data-k="slit.bands" min="0" max="40" step="1"></div>
+        <button class="sw" role="switch" data-sw="slit.inv">Invertir<i></i></button>
+        <div class="row"><div class="lab">Aplicar en</div><div class="chips" data-chips="slit.mask"></div></div>
+      </div>
+    </div>
+    <div class="layer" id="L-tdisp" data-open="false">
+      <div class="layer-h"><button class="sw" role="switch" data-on="tdisp"><span>Desplazamiento temporal<small>el atraso depende de la imagen</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+      <div class="layer-b">
+        <div class="row"><div class="lab">Queda en el pasado</div><div class="chips" data-chips="tdisp.by"></div></div>
+        <div class="row"><div class="lab">Atraso máximo <b data-v="tdisp.dur"></b></div><input type="range" data-k="tdisp.dur" min="0.1" max="4" step="0.05"></div>
+        <div class="row"><div class="lab">Escalones <b data-v="tdisp.bands"></b></div><input type="range" data-k="tdisp.bands" min="0" max="20" step="1"></div>
+        <div class="row"><div class="lab">Aplicar en</div><div class="chips" data-chips="tdisp.mask"></div></div>
+        <p class="note" data-when="tdisp.by~far near">Usa el mapa de profundidad: la primera vez descarga un modelo de 27 MB.</p>
+      </div>
+    </div>
+    <div class="layer" id="L-trails" data-open="false">
+      <div class="layer-h"><button class="sw" role="switch" data-on="trails"><span>Estelas y exposición<small>movimiento, luces, larga exposición</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+      <div class="layer-b">
+        <div class="row"><div class="lab">Tipo</div><div class="chips" data-chips="trails.mode"></div></div>
+        <button class="sw" role="switch" data-sw="trails.inf">Sin borrar<i></i></button>
+        <div class="row" data-when="trails.inf=false"><div class="lab">Duración <b data-v="trails.dur"></b></div><input type="range" data-k="trails.dur" min="0.1" max="8" step="0.05"></div>
+        <div class="row" data-when="trails.mode=light"><div class="lab">Umbral de luz <b data-v="trails.thr"></b></div><input type="range" data-k="trails.thr" min="0.2" max="1" step="0.01"></div>
+        <div class="grid2"><div class="row"><div class="lab">Brillo <b data-v="trails.gain"></b></div><input type="range" data-k="trails.gain" min="0.3" max="3" step="0.01"></div><div class="row"><div class="lab">Intensidad <b data-v="trails.amt"></b></div><input type="range" data-k="trails.amt" min="0" max="1" step="0.01"></div></div>
+        <div class="row"><div class="lab">Aplicar en</div><div class="chips" data-chips="trails.mask"></div></div>
+        <p class="note" data-when="trails.mode=move">Usa el umbral y el tiempo de Detección de movimiento.</p>
+      </div>
+    </div>
+    </div>
+    <div class="sect"><b>Profundidad y píxeles</b><span>fotos y video</span></div>
+    <div class="layer" id="L-depth" data-open="false">
+      <div class="layer-h"><button class="sw" role="switch" data-on="depth"><span>Profundidad<small>niebla, foco, curvas, recorte</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+      <div class="layer-b">
+        <p class="note" id="depthNote"></p>
+        <div class="row"><div class="lab">Efecto</div><div class="chips" data-chips="depth.fx"></div></div>
+        <div class="row"><div class="lab">Intensidad <b data-v="depth.amt"></b></div><input type="range" data-k="depth.amt" min="0" max="1" step="0.01"></div>
+        <div class="grid2"><div class="row"><div class="lab">Distancia <b data-v="depth.focus"></b></div><input type="range" data-k="depth.focus" min="0" max="1" step="0.01"></div><div class="row"><div class="lab">Rango <b data-v="depth.range"></b></div><input type="range" data-k="depth.range" min="0" max="1" step="0.01"></div></div>
+        <div class="acts"><button class="act" id="pickDepth">Tomar distancia de la imagen</button></div>
+        <div class="row" data-when="depth.fx=lines"><div class="lab">Curvas <b data-v="depth.lines"></b></div><input type="range" data-k="depth.lines" min="3" max="60" step="1"></div>
+        <div class="row" data-when="depth.fx~lines relief scan"><div class="lab">Movimiento <b data-v="depth.speed"></b></div><input type="range" data-k="depth.speed" min="0" max="2" step="0.05"></div>
+        <div class="row" data-when="depth.fx~lines map scan"><div class="lab">Paleta</div><div class="chips" data-chips="depth.pal"></div></div>
+        <div class="row" data-when="depth.fx~fog cut"><div class="lab">Color</div><div class="chips" data-chips="depth.col"></div></div>
+        <div class="row"><div class="lab">Detalle del mapa</div><div class="chips" data-chips="depth.res"></div></div>
+      </div>
+    </div>
+    <div class="layer" id="L-sort" data-open="false">
+      <div class="layer-h"><button class="sw" role="switch" data-on="sort"><span>Pixel sorting<small>ordena los píxeles por luz o color</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+      <div class="layer-b">
+        <div class="row"><div class="lab">Dirección</div><div class="chips" data-chips="sort.dir"></div></div>
+        <div class="row"><div class="lab">Ordenar por</div><div class="chips" data-chips="sort.key"></div></div>
+        <div class="grid2"><div class="row"><div class="lab">Desde <b data-v="sort.lo"></b></div><input type="range" data-k="sort.lo" min="0" max="1" step="0.01"></div><div class="row"><div class="lab">Hasta <b data-v="sort.hi"></b></div><input type="range" data-k="sort.hi" min="0" max="1" step="0.01"></div><div class="row"><div class="lab">Largo <b data-v="sort.len"></b></div><input type="range" data-k="sort.len" min="0.01" max="1" step="0.01"></div><div class="row"><div class="lab">Irregular <b data-v="sort.rnd"></b></div><input type="range" data-k="sort.rnd" min="0" max="1" step="0.01"></div></div>
+        <div class="row"><div class="lab">Aplicar en</div><div class="chips" data-chips="sort.mask"></div></div>
+      </div>
+    </div>
+    <div class="sect"><b>Clones, manchas y archivo</b></div>
     <div class="layer" id="L-clones" data-open="false">
       <div class="layer-h"><button class="sw" role="switch" data-on="clones"><span>Clones<small>solo video · copias con desfase de tiempo</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
       <div class="layer-b">
@@ -491,6 +577,7 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
 
 <div class="toast off" id="toast" role="status"></div>
 
+<script src="fx.js?v=1"></script>
 <script>
 (() => {
 "use strict";
@@ -514,10 +601,16 @@ const find=(list,k)=>(list.find(x=>x[0]===k)||list[0]);
 
 /* ---------- look: capas y valores por defecto ---------- */
 const DEFAULT={
-  grade:{on:true,exp:0,con:0,hi:0,sh:0,temp:0,tint:0,sat:0,fade:0,bw:false,split:0,shCol:"teal",hiCol:"amber"},
-  film:{on:false,grain:0.3,gsize:1.5,hal:0.2,bloom:0.1,vig:0.2,sharp:0},
-  riso:{on:false,mode:"rgb",off:4,ang:30,ink1:"blue",ink2:"orange",paper:"cream",half:false,hsize:7},
+  grade:{on:true,exp:0,con:0,hi:0,sh:0,temp:0,tint:0,sat:0,fade:0,bw:false,split:0,shCol:"teal",hiCol:"amber",mask:"none"},
+  film:{mask:"none",on:false,grain:0.3,gsize:1.5,hal:0.2,bloom:0.1,vig:0.2,sharp:0},
+  riso:{mask:"none",on:false,mode:"rgb",off:4,ang:30,ink1:"blue",ink2:"orange",paper:"cream",half:false,hsize:7},
   clones:{on:false,target:"person",conf:0.35,res:"480",n:5,delay:8,opac:0.75,tint:0,dx:0,dy:0,pal:"inks",blend:"normal",fade:true,behind:true},
+  motion:{on:false,ref:"ago",hole:true,cmp:0.15,thr:0.1,soft:0.1,clean:1,grow:0,fade:1,inf:false,view:"accum",bg:"black",mix:"normal",col:"cream"},
+  slit:{on:false,mode:"map",axis:"v",inv:false,dur:1,bands:0,pos:0.5,mask:"none"},
+  tdisp:{on:false,by:"far",dur:1.2,bands:0,mask:"none"},
+  trails:{on:false,mode:"move",dur:1,inf:false,thr:0.7,gain:1,amt:1,mask:"none"},
+  depth:{on:false,fx:"fog",amt:0.85,focus:0.5,range:0.5,lines:16,speed:0,pal:"inferno",col:"cream",res:"252"},
+  sort:{on:false,dir:"down",key:"luma",lo:0.25,hi:0.85,len:0.35,rnd:0.5,mask:"none"},
   hud:{on:false,date:true,gps:true,tc:true,corners:true,txt:"",pos:"bl",col:"amber",size:1},
   blobs:{on:false,src:"motion",thr:0.4,lo:0.35,hi:0.65,hue:30,htol:25,smin:0.3,inv:false,memory:0.5,res:160,blur:1,clean:1,grow:1,min:0.002,maxa:0.5,max:10,
     jump:0.12,persist:3,smooth:0.3,style:"corners",view:"none",colMode:"single",col:"amber",lw:1,fill:"none",fshape:"box",famt:0.5,
@@ -536,6 +629,12 @@ const PRESETS=[
   ["Rastreo color", mk({grade:{con:0.1,sat:-0.7,fade:0.15},film:{on:true,grain:0.3,gsize:1.5,vig:0.2},blobs:{on:true,src:"color",hue:20,htol:30,smin:0.35,clean:1,grow:1,max:8,style:"contour",fill:"tint",fshape:"mask",famt:0.6,colMode:"ids",links:"near",trail:25,labels:"full"}})],
   ["Cronos",   mk({grade:{bw:true,con:0.35,fade:0.1,sh:-0.1},film:{on:true,grain:0.5,gsize:1.9,hal:0,bloom:0.12,vig:0.4,sharp:0.15},clones:{on:true,n:5,delay:9,opac:0.75,tint:0,fade:true},hud:{on:true,date:false,gps:false,tc:true,corners:false,pos:"br",col:"cream"}})],
   ["Cronos riso", mk({grade:{con:0.15,sat:-0.2,fade:0.15},film:{on:true,grain:0.35,gsize:1.7,vig:0.2},riso:{on:true,mode:"rgb",off:4,ang:200},clones:{on:true,n:5,delay:8,opac:0.85,tint:0.75,pal:"inks",blend:"multiply",fade:true}})],
+  ["Slit-scan", mk({grade:{con:0.12,sat:0.05},film:{on:true,grain:0.15,gsize:1.3},slit:{on:true,dur:1.2}})],
+  ["Tiempo profundo", mk({grade:{con:0.1,fade:0.08},film:{on:true,grain:0.2,gsize:1.5,hal:0.15},tdisp:{on:true,by:"far",dur:1.5}})],
+  ["Solo lo que se mueve", mk({grade:{con:0.2},film:{on:true,grain:0.25,gsize:1.5},motion:{on:true,view:"accum",bg:"black",fade:1.2}})],
+  ["Larga exposición", mk({grade:{con:0.12},trails:{on:true,mode:"long",dur:1.5},film:{on:true,grain:0.15,gsize:1.3}})],
+  ["Estelas de luz", mk({grade:{con:0.2,exp:-0.2},trails:{on:true,mode:"light",dur:3,gain:1.2},film:{on:true,grain:0.2,gsize:1.4,hal:0.35,bloom:0.2}})],
+  ["Derretido", mk({grade:{con:0.15},sort:{on:true,dir:"down"},film:{on:true,grain:0.15,gsize:1.2}})],
   ["Riso ámbar", mk({grade:{con:0.25},film:{on:true,grain:0.2,gsize:1.4,hal:0,bloom:0,vig:0},riso:{on:true,mode:"duo",off:5,ang:60,ink1:"black",ink2:"amber",paper:"cream",half:true,hsize:6}})]
 ];
 const LOOK_KEY="turing-studio-looks-v1", STATE_KEY="turing-studio-state-v1";
@@ -687,7 +786,8 @@ const VS=`#version 300 es
 out vec2 vUv; void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); vUv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }`;
 const FS=`#version 300 es
 precision highp float;
-in vec2 vUv; out vec4 o;
+in vec2 vUv; out vec4 o; uniform int gMask,fMask,rMask;
+`+StudioFX.MASK_GLSL+`
 uniform sampler2D uTex; uniform vec2 uRes; uniform float uU,uSeed,uBypass;
 uniform float gOn,gExp,gCon,gHi,gSh,gTemp,gTint,gSat,gFade,gBw,gSplit; uniform vec3 gShCol,gHiCol;
 uniform float fOn,fGrain,fGsize,fHal,fBloom,fVig,fSharp;
@@ -702,8 +802,9 @@ vec3 sharpTex(vec2 uv){
   vec2 e=1.5*uU/uRes; vec3 b=(tex(uv+vec2(e.x,0))+tex(uv-vec2(e.x,0))+tex(uv+vec2(0,e.y))+tex(uv-vec2(0,e.y)))*0.25;
   return clamp(c+(c-b)*fSharp*1.6,0.0,1.0);
 }
+float gM=1.0;
 vec3 grade(vec3 c){
-  if(gOn<0.5) return c;
+  if(gOn<0.5) return c; vec3 c0=c;
   c*=exp2(gExp);
   c*=vec3(1.0+gTemp*0.12,1.0-gTint*0.08,1.0-gTemp*0.14);
   float l=luma(c);
@@ -719,7 +820,7 @@ vec3 grade(vec3 c){
   c+=(gShCol-0.5)*gSplit*0.35*(1.0-smoothstep(0.0,0.6,l));
   c+=(gHiCol-0.5)*gSplit*0.28*smoothstep(0.4,1.0,l);
   c=c*(1.0-gFade*0.12)+gFade*0.09;
-  return clamp(c,0.0,1.0);
+  return mix(c0,clamp(c,0.0,1.0),gM);
 }
 float dotScreen(float a,vec2 fc,float ang){
   float s=sin(ang),co=cos(ang); vec2 p=mat2(co,-s,s,co)*fc/(rHsize*uU);
@@ -730,7 +831,7 @@ void main(){
   vec2 uv=vec2(vUv.x,1.0-vUv.y); vec2 fc=gl_FragCoord.xy;
   if(uBypass>0.5){ o=vec4(tex(uv),1.0); return; }
   vec2 off=rOff*uU*vec2(cos(rAng),sin(rAng))/uRes;
-  vec3 c;
+  vec3 c; gM=mk(gMask,uv); float rM=rOn>0.5?mk(rMask,uv):1.0;
   if(rOn>0.5&&rMode<0.5){ // tintas RGB corridas
     c=vec3(grade(sharpTex(uv+off)).r,grade(sharpTex(uv)).g,grade(sharpTex(uv-off)).b);
   } else if(rOn>0.5){ // duotono riso: dos tintas que se multiplican sobre papel, la segunda corrida
@@ -740,6 +841,8 @@ void main(){
     float pn=vnoise(fc/(2.0*uU))*0.06+vnoise(fc/(40.0*uU))*0.05;
     c=rPaper*(1.0-pn*0.5)*mix(vec3(1.0),rInk1,a1)*mix(vec3(1.0),rInk2,a2);
   } else c=grade(sharpTex(uv));
+  if(rM<0.999) c=mix(grade(sharpTex(uv)),c,rM);
+  vec3 pre=c;
   if(fOn>0.5){
     float lod=log2(max(1.0,uU*14.0));
     vec3 big=textureLod(uTex,uv,lod+1.0).rgb, mid=textureLod(uTex,uv,lod).rgb;
@@ -749,6 +852,7 @@ void main(){
     c*=1.0-fVig*smoothstep(0.35,1.15,length(q));
     float g=vnoise(fc/(fGsize*uU)+uSeed*117.0)+vnoise(fc/(fGsize*uU*0.5)+uSeed*53.0)*0.5-0.75;
     float l=luma(c); c+=g*fGrain*0.22*(0.35+0.65*(1.0-abs(l-0.5)*1.6));
+    c=mix(pre,c,mk(fMask,uv));
   }
   o=vec4(clamp(c,0.0,1.0),1.0);
 }`;
@@ -760,7 +864,8 @@ const UL={}, U=n=>UL[n]!==undefined?UL[n]:(UL[n]=gl.getUniformLocation(prog,n));
 const tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-gl.uniform1i(U("uTex"),0);
+gl.uniform1i(U("uTex"),0); gl.uniform1i(U("uMot"),1); gl.uniform1i(U("uDep"),2);
+const fx=StudioFX(gl), fxThumb=StudioFX(gl); // las miniaturas van aparte para no borrar el historial de la vista previa
 
 /* ---------- canal de render ---------- */
 const comp=document.createElement("canvas"), cctx=comp.getContext("2d");
@@ -777,6 +882,11 @@ function renderFrame(it,src,W,H,look,o={}){
   if(glc.width!==W||glc.height!==H){ glc.width=W; glc.height=H; }
   gl.viewport(0,0,W,H); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tex);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT,4); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,comp); gl.generateMipmap(gl.TEXTURE_2D);
+  // efectos de tiempo, profundidad y píxeles: devuelven otra textura para el look
+  let R={tex,uni:{}}; const E=o.thumb?fxThumb:fx;
+  if(!o.bypass&&E.needs(look).any) R=E.run({tex,W,H,look,t:it.kind==="vid"&&!o.thumb?o.outT:null,fps:o.fps||30,budget:o.exporting?220e6:110e6,useDepth:!o.thumb&&depthFor===it,cols:{motion:hex3(find(HUDCOLS,look.motion.col)[2]),depth:hex3(find(HUDCOLS,look.depth.col)[2])}});
+  gl.useProgram(prog); gl.viewport(0,0,W,H); [R.tex,R.uni.uMot?R.uni.uMot.t:E.black,R.uni.uDep||E.black].forEach((t,i)=>{ gl.activeTexture(gl.TEXTURE0+i); gl.bindTexture(gl.TEXTURE_2D,t); });
+  for(const k of ["uMotOk","uDepOk","uDepK","uDepS"]) gl.uniform1f(U(k),R.uni[k]||0); gl.uniform1i(U("gMask"),StudioFX.MASKS[look.grade.mask]); gl.uniform1i(U("fMask"),StudioFX.MASKS[look.film.mask]); gl.uniform1i(U("rMask"),StudioFX.MASKS[look.riso.mask]);
   const u=Math.min(W,H)/1080, g=look.grade, f=look.film, r=look.riso;
   gl.uniform2f(U("uRes"),W,H); gl.uniform1f(U("uU"),u); gl.uniform1f(U("uSeed"),(o.seed||0)%997); gl.uniform1f(U("uBypass"),o.bypass?1:0);
   gl.uniform1f(U("gOn"),g.on?1:0); for(const k of ["exp","con","hi","sh","temp","tint","sat","fade","split"]) gl.uniform1f(U("g"+k[0].toUpperCase()+k.slice(1)),g[k]);
@@ -838,10 +948,11 @@ function loop(){
   if(it.kind==="vid"&&video.readyState<2) { dirty=true; return; }
   const [W,H]=previewSize(it), src=it.kind==="img"?it.bitmap:video;
   const tNow=it.kind==="vid"?(!video.paused&&vfT>=0?vfT+SEEK:video.currentTime):0;
-  renderFrame(it,src,W,H,L,{bypass:showOrig,seed:frameSeed++,t:it.kind==="vid"?tNow-it.trim[0]:0,srcT:tNow,view:viewAt(it,tNow),
+  renderFrame(it,src,W,H,L,{bypass:showOrig,seed:frameSeed++,t:it.kind==="vid"?tNow-it.trim[0]:0,srcT:tNow,outT:(tNow-it.trim[0])/(it.kind==="vid"?motionOf(it).speed:1),fps:30,view:viewAt(it,tNow),
     blobFrame:cur+"|"+tNow.toFixed(3)+"|"+W, blobKey:cur+"|"+tNow.toFixed(3)+"|"+W+"|"+JSON.stringify(L.blobs)});
   if(view.width!==W||view.height!==H){ view.width=W; view.height=H; }
   vctx.drawImage(out,0,0);
+  if(!showOrig&&fx.needs(L).depth) depthPreview(it,tNow,W,H);
   if(looksDirty){ looksDirty=false; setTimeout(renderLookThumbs,30); }
 }
 requestAnimationFrame(loop);
@@ -901,7 +1012,8 @@ $("saveLook").addEventListener("click",()=>{
 const bound=[];
 const getK=k=>k.split(".").reduce((o,p)=>o[p],L);
 const setK=(k,v)=>{ const [a,b]=k.split("."); L[a][b]=v; };
-const FMTS={ "grade.exp":v=>(v>0?"+":"")+v.toFixed(2)+" EV", "riso.ang":v=>Math.round(v)+"°", "riso.off":v=>v.toFixed(1)+" px", "riso.hsize":v=>v.toFixed(1)+" px",
+const FMTS={ "motion.cmp":v=>v.toFixed(2)+" s · "+Math.max(1,Math.round(v*G.fps))+" cuadros","motion.fade":v=>v.toFixed(2)+" s","slit.dur":v=>v.toFixed(2)+" s","tdisp.dur":v=>v.toFixed(2)+" s","trails.dur":v=>v.toFixed(2)+" s","trails.gain":v=>v.toFixed(2)+"×","slit.bands":v=>v>1?String(v):"no","tdisp.bands":v=>v>1?String(v):"no","depth.lines":v=>String(v),"depth.speed":v=>v?v.toFixed(2)+"×":"quieto","motion.clean":v=>v?String(v):"no","motion.grow":v=>v?String(v):"no",
+  "grade.exp":v=>(v>0?"+":"")+v.toFixed(2)+" EV", "riso.ang":v=>Math.round(v)+"°", "riso.off":v=>v.toFixed(1)+" px", "riso.hsize":v=>v.toFixed(1)+" px",
   "film.gsize":v=>v.toFixed(2)+"×", "clones.n":v=>String(v), "clones.delay":v=>v+" cuadros", "hud.size":v=>v.toFixed(2)+"×",
   "clones.conf":v=>Math.round(v*100)+"%", "clones.dx":v=>Math.round(v*100)+"%", "clones.dy":v=>Math.round(v*100)+"%",
   "blobs.min":v=>(v*100).toFixed(2)+"%", "blobs.max":v=>String(v), "blobs.lw":v=>v.toFixed(1)+"×", "blobs.hue":v=>Math.round(v)+"°", "blobs.htol":v=>"±"+Math.round(v)+"°",
@@ -919,7 +1031,16 @@ document.querySelectorAll("[data-sw]").forEach(el=>{ const k=el.dataset.sw; el.a
 document.querySelectorAll("[data-on]").forEach(el=>{ const k=el.dataset.on; el.addEventListener("click",()=>{ L[k].on=!L[k].on; if(L[k].on) el.closest(".layer").dataset.open="true"; lookChanged(); }); bound.push(()=>el.setAttribute("aria-checked",String(!!L[k].on))); });
 document.querySelectorAll(".layer-x").forEach(b=>b.addEventListener("click",()=>{ const l=b.closest(".layer"); l.dataset.open=String(l.dataset.open!=="true"); }));
 document.querySelectorAll("input[data-text]").forEach(el=>{ const k=el.dataset.text; el.addEventListener("input",()=>{ setK(k,el.value); lookName=""; persist(); dirty=true; }); bound.push(()=>{ if(document.activeElement!==el) el.value=getK(k); }); });
-const CHIPS={ "grade.shCol":TONES, "grade.hiCol":TONES, "riso.mode":[["rgb","Tintas RGB corridas"],["duo","Duotono riso"]], "riso.ink1":INKS, "riso.ink2":INKS, "riso.paper":PAPERS,
+const MASKCH=[["none","Todo"],["motion","Lo que se mueve"],["still","Lo quieto"],["near","Cerca"],["far","Lejos"]];
+const CHIPS={ ...Object.fromEntries(["grade","film","riso","slit","tdisp","trails","sort"].map(k=>[k+".mask",MASKCH])),
+  "motion.ref":[["ago","Hace un rato"],["bg","Fondo aprendido"],["first","Primer cuadro"]], "motion.view":[["accum","Movimiento acumulado"],["now","Solo lo que se mueve"],["mask","La máscara"],["none","Nada (solo máscara)"]],
+  "motion.bg":[["black","Negro"],["white","Blanco"],["video","El video"],["still","Fondo quieto"]], "motion.mix":[["normal","Lo último arriba"],["light","Lo más claro"],["dark","Lo más oscuro"]], "motion.col":HUDCOLS,
+  "slit.mode":[["map","Imagen barrida"],["slit","Rendija fija"]], "slit.axis":[["v","Vertical"],["h","Horizontal"],["diag","Diagonal"],["radial","Radial"]],
+  "tdisp.by":[["far","Lo lejano"],["near","Lo cercano"],["light","Las luces"],["dark","Las sombras"],["motion","Lo que se mueve"],["noise","Manchas de ruido"]],
+  "trails.mode":[["move","De movimiento"],["long","Larga exposición"],["light","Luces"],["max","Claras"],["min","Oscuras"]],
+  "depth.fx":[["fog","Niebla"],["focus","Foco"],["lines","Curvas de nivel"],["map","Mapa"],["cut","Recorte"],["relief","Relieve"],["scan","Escáner"]], "depth.pal":[["inferno","Inferno"],["turbo","Turbo"],["viridis","Viridis"],["magma","Magma"],["plasma","Plasma"],["gray","Gris"]],
+  "depth.col":HUDCOLS, "depth.res":[["196","Rápido"],["252","Normal"],["350","Fino"]], "sort.dir":[["down","↓"],["up","↑"],["right","→"],["left","←"]], "sort.key":[["luma","Luz"],["hue","Tono"],["sat","Saturación"]],
+  "grade.shCol":TONES, "grade.hiCol":TONES, "riso.mode":[["rgb","Tintas RGB corridas"],["duo","Duotono riso"]], "riso.ink1":INKS, "riso.ink2":INKS, "riso.paper":PAPERS,
   "clones.target":[["person","Personas"],["largest","El objeto más grande"],["all","Todo lo detectado"],["pick","Elegidos a mano"]], "clones.res":[["320","Rápido"],["480","Normal"],["640","Fino"]], "clones.pal":[["none","Sin color"],["inks","Tintas riso"],["amber","Ámbar"],["rainbow","Arcoíris"]],
   "clones.blend":[["normal","Normal"],["multiply","Multiplicar"],["screen","Trama"],["difference","Diferencia"]], "hud.pos":[["bl","Abajo izq."],["br","Abajo der."],["tl","Arriba izq."],["tr","Arriba der."]], "hud.col":HUDCOLS,
   "blobs.src":[["motion","Movimiento"],["bright","Luces"],["dark","Sombras"],["range","Rango de luz"],["color","Color"],["sat","Saturación"],["edges","Bordes"]],
@@ -944,6 +1065,7 @@ $("recenter").addEventListener("click",()=>{ if(cur<0) return; Object.assign(ite
 function togglePlay(){ if(video.paused) video.play().catch(()=>{}); else video.pause(); syncUI(); }
 $("playBtn").addEventListener("click",togglePlay);
 video.addEventListener("seeked",()=>{ dirty=true; });
+video.addEventListener("ended",()=>{ if(cur<0||busyExport||editMode) return; video.currentTime=items[cur].trim[0]; resetBlobs(); video.play().catch(()=>{}); }); // a veces llega al final antes de que el loop lo rebobine
 $("pos").addEventListener("input",e=>{ const it=items[cur]; if(!it||!it.dur) return; video.pause(); video.currentTime=+e.target.value*it.dur; paintRange(e.target); $("posV").textContent=fmtS(+e.target.value*it.dur); syncUI(); });
 $("pos").addEventListener("change",()=>{ looksDirty=true; });
 ["trimA","trimB"].forEach((id,j)=>$(id).addEventListener("input",e=>{ const it=items[cur]; if(!it||!it.dur) return;
@@ -953,28 +1075,61 @@ $("pos").addEventListener("change",()=>{ looksDirty=true; });
 /* ---------- segmentación para clones (YOLO11n-seg de Turing Vision) ---------- */
 let seg=null, segLoading=null;
 function loadScript(src){ return new Promise((res,rej)=>{ const s=document.createElement("script"); s.src=src; s.onload=res; s.onerror=()=>rej(new Error("no se pudo cargar "+src)); document.head.appendChild(s); }); }
+let backend=null;
+async function loadModel(url,opts,onp){
+  if(!window.ort) await loadScript(ORT_URL);
+  if(!backend){ backend="wasm"; if(navigator.gpu){ try{ if(await navigator.gpu.requestAdapter()) backend="webgpu"; }catch(e){} } ort.env.wasm.wasmPaths=ORT_DIST; ort.env.wasm.proxy=backend==="wasm"; }
+  let buf, cache=null;
+  try{ cache=await caches.open("turing-vision-models"); const hit=await cache.match(new URL(url,location.href).href); if(hit) buf=new Uint8Array(await hit.arrayBuffer()); }catch(e){ cache=null; }
+  if(!buf){ const r=await fetch(url); if(!r.ok) throw new Error("HTTP "+r.status); const tot=+r.headers.get("content-length")||0, rd=r.body.getReader(), parts=[]; let got=0;
+    for(;;){ const {done,value}=await rd.read(); if(done) break; parts.push(value); got+=value.length; onp&&onp(tot?got/tot:0); }
+    buf=new Uint8Array(got); let o=0; for(const p of parts){ buf.set(p,o); o+=p.length; }
+    if(cache) try{ await cache.put(url,new Response(buf)); }catch(e){} }
+  const mkS=b=>ort.InferenceSession.create(buf,{executionProviders:[b],graphOptimizationLevel:"all",...opts});
+  try{ return await mkS(backend); }catch(e){ if(backend!=="webgpu") throw e; return mkS("wasm"); }
+}
 function ensureSeg(onp){
   if(seg) return Promise.resolve(seg); if(segLoading) return segLoading;
-  segLoading=(async()=>{
-    if(!window.ort) await loadScript(ORT_URL);
-    let backend="wasm"; if(navigator.gpu){ try{ if(await navigator.gpu.requestAdapter()) backend="webgpu"; }catch(e){} }
-    ort.env.wasm.wasmPaths=ORT_DIST; ort.env.wasm.proxy=backend==="wasm";
-    let buf, cache=null;
-    try{ cache=await caches.open("turing-vision-models"); const hit=await cache.match(new URL(SEG_URL,location.href).href)||await cache.match(SEG_URL); if(hit) buf=new Uint8Array(await hit.arrayBuffer()); }catch(e){ cache=null; }
-    if(!buf){ const r=await fetch(SEG_URL); if(!r.ok) throw new Error("HTTP "+r.status); const tot=+r.headers.get("content-length")||0, rd=r.body.getReader(), parts=[]; let got=0;
-      for(;;){ const {done,value}=await rd.read(); if(done) break; parts.push(value); got+=value.length; onp&&onp(tot?got/tot:0); }
-      buf=new Uint8Array(got); let o=0; for(const p of parts){ buf.set(p,o); o+=p.length; }
-      if(cache) try{ await cache.put(SEG_URL,new Response(buf)); }catch(e){} }
-    try{ seg=await ort.InferenceSession.create(buf,{executionProviders:[backend],graphOptimizationLevel:"all"}); }
-    catch(e){ if(backend!=="webgpu") throw e; seg=await ort.InferenceSession.create(buf,{executionProviders:["wasm"],graphOptimizationLevel:"all"}); }
-    return seg;
-  })().finally(()=>{ segLoading=null; });
-  return segLoading;
+  return segLoading=loadModel(SEG_URL,{},onp).then(s=>seg=s).finally(()=>{ segLoading=null; });
+}
+
+/* ---------- mapa de profundidad (Depth Anything V2 de Turing Vision) ---------- */
+let dSess=null, dLoading=null, depthFor=null, depthData=null, depthKey="", depthBusy=false, depthErr="", dLo=null, dHi=null, depthT=0;
+const DEPTH_URL="../vision/depth-anything-v2-small-q8.onnx", pc=document.createElement("canvas"), pcx=pc.getContext("2d",{willReadFrequently:true});
+function ensureDepth(onp){
+  if(dSess) return Promise.resolve(dSess); if(dLoading) return dLoading;
+  return dLoading=loadModel(DEPTH_URL,{extra:{session:{disable_quant_qdq:"1"}}},onp).then(s=>dSess=s).finally(()=>{ dLoading=null; });
+}
+function resetDepth(){ depthFor=null; depthData=null; depthKey=""; dLo=dHi=null; fx.setDepth(null); }
+// calcula el mapa del cuadro encuadrado (comp). smooth: sigue al anterior, para que no parpadee
+function runDepth(it,W,H,smooth){
+  const S=+L.depth.res||252, q=v=>Math.max(112,Math.round(v/14)*14), dw=W>=H?q(S*W/H):S, dh=W>=H?S:q(S*H/W);
+  pc.width=dw; pc.height=dh; pcx.drawImage(comp,0,0,W,H,0,0,dw,dh);
+  const px=pcx.getImageData(0,0,dw,dh).data, A=dw*dh, inp=new Float32Array(3*A), mean=[0.485,0.456,0.406], std=[0.229,0.224,0.225];
+  for(let i=0,j=0;i<A;i++,j+=4) for(let c=0;c<3;c++) inp[c*A+i]=(px[j+c]/255-mean[c])/std[c];
+  const p=segQ.then(async()=>{
+    const r=(await dSess.run({[dSess.inputNames[0]]:new ort.Tensor("float32",inp,[1,3,dh,dw])}))[dSess.outputNames[0]], w=r.dims[r.dims.length-1], h=r.dims[r.dims.length-2], D=r.data;
+    const st=Math.max(1,Math.floor(D.length/4000)), smp=[]; for(let i=0;i<D.length;i+=st) smp.push(D[i]); smp.sort((a,b)=>a-b);
+    let lo=smp[Math.floor(smp.length*0.02)], hi=smp[Math.floor(smp.length*0.98)]; const prev=smooth&&depthFor===it&&depthData&&depthData.d.length===D.length?depthData.d:null;
+    if(prev&&dLo!==null){ lo=dLo+(lo-dLo)*0.3; hi=dHi+(hi-dHi)*0.3; } dLo=lo; dHi=hi;
+    const k=1/Math.max(1e-6,hi-lo), n=new Float32Array(D.length); for(let i=0;i<n.length;i++){ const v=clamp((D[i]-lo)*k,0,1); n[i]=prev?prev[i]*0.35+v*0.65:v; }
+    depthData={d:n,w,h}; depthFor=it; fx.setDepth(n,w,h); });
+  segQ=p.catch(()=>{}); return p;
+}
+// en la vista previa el mapa se calcula cuando se puede; al reproducir va un poco atrás
+async function depthPreview(it,t,W,H){
+  const v=viewAt(it,t), key=[items.indexOf(it),t.toFixed(3),W,H,L.depth.res,v.cx.toFixed(1),v.cy.toFixed(1),v.sw.toFixed(1)].join("|"); if(depthBusy||depthKey===key||depthErr) return;
+  depthBusy=true;
+  try{
+    if(!dSess){ const say=f=>{ $("depthNote").textContent="Descargando el modelo de profundidad… "+Math.round(f*100)+"%"; }; say(0); toast("Cargando el modelo de profundidad (27 MB la primera vez)…",4000); await ensureDepth(say); dirty=true; syncUI(); }
+    else { const sm=!video.paused&&Math.abs(t-depthT)<1.5; depthT=t; depthKey=key; await runDepth(it,W,H,sm); if(!busyExport) dirty=true; }
+  }catch(e){ console.error(e); depthErr=String(e.message||e); toast("No se pudo usar la profundidad: "+depthErr,5000); syncUI(); }
+  depthBusy=false;
 }
 const lb=document.createElement("canvas"), lbx=lb.getContext("2d",{willReadFrequently:true});
 const mSmall=document.createElement("canvas"), msx=mSmall.getContext("2d");
 const mBig=document.createElement("canvas"), mbx=mBig.getContext("2d");
-let segQ=Promise.resolve(); // el modelo corre de a un cuadro por vez
+let segQ=Promise.resolve(); // los modelos corren de a uno por vez
 // detecta en un lienzo W×H. Devuelve las detecciones (en px del lienzo) y lo necesario para armar sus máscaras
 function segRun(src,W,H){ const p=segQ.then(()=>segRun1(src,W,H)); segQ=p.catch(()=>{}); return p; }
 async function segRun1(src,W,H){
@@ -1838,12 +1993,15 @@ let picking=false;
 $("pickBtn").addEventListener("click",()=>openEdit("track"));
 $("objsBtn").addEventListener("click",()=>openEdit("objs"));
 $("clearPt").addEventListener("click",()=>{ if(cur<0) return; items[cur].track=null; dirty=true; syncUI(); });
+$("pickDepth").addEventListener("click",()=>{ if(cur<0) return; if(!depthData){ toast("Activá la capa y esperá a que se calcule el mapa."); return; } picking="depth"; if(!video.paused) video.pause(); syncUI(); toast("Tocá en la imagen la distancia que querés.",3000); });
+$("fxReset").addEventListener("click",()=>{ fx.reset(); dirty=true; toast("Se borró lo acumulado.",1200); });
 $("pickColor").addEventListener("click",()=>{ if(cur<0) return; picking="color"; if(!video.paused) video.pause(); syncUI(); toast("Tocá en la imagen el color que querés seguir.",4000); });
 function pickAt(e){
   const mode=picking; picking=false; const it=items[cur]; $("hint").classList.add("off");
   const r=view.getBoundingClientRect(), s=Math.min(r.width/view.width,r.height/view.height);
   const ox=(e.clientX-r.left-(r.width-view.width*s)/2)/s, oy=(e.clientY-r.top-(r.height-view.height*s)/2)/s;
   if(!it||ox<0||oy<0||ox>view.width||oy>view.height){ syncUI(); return; }
+  if(mode==="depth"){ const D=depthData; if(D){ L.depth.focus=+D.d[Math.min(D.h-1,Math.floor(oy/view.height*D.h))*D.w+Math.min(D.w-1,Math.floor(ox/view.width*D.w))].toFixed(2); lookChanged(); } return; }
   if(mode==="color"){ // se toma del cuadro antes del revelado, promediando 5×5
     const x0=clamp(Math.round(ox*comp.width/view.width)-2,0,comp.width-5), y0=clamp(Math.round(oy*comp.height/view.height)-2,0,comp.height-5);
     const d=cctx.getImageData(x0,y0,5,5).data; let R=0,Gc=0,B=0; for(let i=0;i<d.length;i+=4){ R+=d[i]; Gc+=d[i+1]; B+=d[i+2]; }
@@ -1905,6 +2063,7 @@ const baseName=it=>it.name.replace(/\.[^.]+$/,"").slice(0,40);
 
 async function exportPhoto(it){
   const rect=cropRect(it), [W,H]=outSize(it,rect);
+  if(fx.needs(L).depth){ $("progInfo").textContent="Calculando la profundidad…"; await ensureDepth(f=>setProg(f,"Descargando modelo de profundidad… "+Math.round(f*100)+"%")); comp.width=W; comp.height=H; drawView(cctx,it.bitmap,W,H,viewAt(it,0)); await runDepth(it,W,H,false); depthKey=""; }
   renderFrame(it,it.bitmap,W,H,L,{seed:7});
   const blob=await new Promise(r=>out.toBlob(r,"image/jpeg",0.95));
   return new File([blob],"turing-"+baseName(it)+"-"+stamp()+".jpg",{type:"image/jpeg"});
@@ -1914,14 +2073,15 @@ async function exportVideo(it,preview){
   if(preview){ const k=Math.min(1,480/Math.min(W,H)); W=2*Math.round(W*k/2); H=2*Math.round(H*k/2); }
   const c=L.clones, useClones=c.on;
   if(useClones){ $("progInfo").textContent="Cargando modelo de segmentación…"; await ensureSeg(f=>setProg(f,"Descargando modelo de segmentación… "+Math.round(f*100)+"%")); }
+  const useDepth=fx.needs(L).depth; if(useDepth) await ensureDepth(f=>setProg(f,"Descargando modelo de profundidad… "+Math.round(f*100)+"%"));
   if(video.src!==it.url){ video.src=it.url; await new Promise(r=>video.onloadeddata=r); }
   const buf=new Map(); let seed=0; const m=motionOf(it), fps=preview?Math.min(G.fps,30):G.fps, sub=m.speed>1?m.blend:0;
   out.width=W; out.height=H; // el codificador toma el tamaño del lienzo antes del primer cuadro
-  resetBlobs();
+  resetBlobs(); while(depthBusy) await new Promise(r=>setTimeout(r,30)); fx.reset(); resetDepth();
   const res=await FrameExport.run({video,file:it.file,fps,canvas:out,start:it.trim[0],end:it.trim[1],noAudio:preview,speed:m.speed,
     process:async(t,i,st)=>{
       let curCut=null;
-      const view=viewAt(it,st), opts={seed:seed++,t:st-it.trim[0],frame:i,srcT:st,view,prepared:true,blobKey:i,blobFrame:i};
+      const view=viewAt(it,st), opts={seed:seed++,t:st-it.trim[0],frame:i,srcT:st,outT:t,fps,exporting:true,view,prepared:true,blobKey:i,blobFrame:i};
       // el cuadro encuadrado (estabilizado o centrado en el punto); en hyperlapse se promedian cuadros intermedios
       if(comp.width!==W||comp.height!==H){ comp.width=W; comp.height=H; }
       drawView(cctx,video,W,H,view);
@@ -1933,13 +2093,14 @@ async function exportVideo(it,preview){
         for(const k of [...buf.keys()]) if(k<i-c.n*c.delay){ buf.get(k).bmp.close(); buf.delete(k); }
         opts.clones=(x)=>drawClones(x,W,H,buf,i,curCut,c);
       }
+      if(useDepth) await runDepth(it,W,H,i>0);
       renderFrame(it,video,W,H,L,opts);
       if(i%3===0) mirrorProg();
     },
     onStatus:s=>{ $("progInfo").textContent=s; },
     onProgress:(i,n,eta)=>setProg(i/n,"Cuadro "+i+" de "+n+" · faltan ~"+FrameExport.fmtTime(eta)),
     cancelled:()=>cancelReq});
-  for(const e of buf.values()) e.bmp.close();
+  for(const e of buf.values()) e.bmp.close(); fx.reset(); resetDepth();
   if(!res) return null;
   return {file:new File([res.blob],"turing-"+baseName(it)+(preview?"-vista":"")+"-"+stamp()+".mp4",{type:"video/mp4"}),audio:res.audio,codec:res.codec};
 }
@@ -2012,7 +2173,8 @@ document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>{ ac
 function syncUI(){
   bound.forEach(f=>f());
   const it=cur>=0?items[cur]:null, isVid=it&&it.kind==="vid";
-  $("tabVideo").hidden=!isVid; $("motionBox").hidden=!isVid; if(!isVid&&activeTab==="video") activeTab="looks";
+  $("tabVideo").hidden=!isVid; $("motionBox").hidden=$("timeBox").hidden=$("timeSect").hidden=!isVid;
+  if(!dLoading) $("depthNote").textContent=depthErr?"No se pudo cargar: "+depthErr:(dSess?"Modelo listo. ":"La primera vez descarga un modelo de 27 MB. ")+"La distancia y el rango también definen Cerca y Lejos en Aplicar en."; if(!isVid&&activeTab==="video") activeTab="looks";
   document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===activeTab)));
   ["looks","layers","format","video"].forEach(t=>$("panel-"+t).hidden=!!editMode||t!==activeTab);
   $("panel-edit").hidden=!editMode; edSync();
@@ -2022,7 +2184,7 @@ function syncUI(){
   document.querySelectorAll("[data-when]").forEach(el=>{ const m=el.dataset.when.match(/^([\w.]+)([=!~])(.+)$/), v=String(getK(m[1]));
     el.hidden=m[2]==="="?v!==m[3]:m[2]==="!"?v===m[3]:!m[3].split(" ").includes(v); });
   $("hueSw").style.background=`hsl(${L.blobs.hue},85%,55%)`;
-  $("hint").textContent=picking==="color"?"Tocá el color a seguir":picking?"Tocá el punto a seguir":"Mantené apretado para ver el original"; if(picking) $("hint").classList.remove("off");
+  $("hint").textContent=picking==="color"?"Tocá el color a seguir":picking==="depth"?"Tocá la distancia":picking?"Tocá el punto a seguir":"Mantené apretado para ver el original"; if(picking) $("hint").classList.remove("off");
   document.querySelectorAll(".look").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.name===lookName)));
   if(it){ $("zoom").value=it.crop.zoom; paintRange($("zoom")); $("zoomV").textContent=it.crop.zoom.toFixed(2)+"×";
     const [W,H]=outSize(it,cropRect(it)); $("sizeNote").textContent="Salida: "+W+"×"+H+" px"+(isVid?" · video hasta 1080p":"")+".";
@@ -2032,7 +2194,7 @@ function syncUI(){
     $("trimAV").textContent=fmtS(it.trim[0]); $("trimBV").textContent=fmtS(it.trim[1]); $("playBtn").textContent=video.paused?"Reproducir":"Pausa"; }
 }
 buildLooks(); syncUI(); takeShared();
-if(/[?&]debug\b/.test(location.search)) window.__studio={items,get cur(){ return cur; },viewAt,ed,video,toOut,motionOf,trackGrid,G,analysisReady,L:()=>L,trackA,linksOf,objsOf,chooseDets};
+if(/[?&]debug\b/.test(location.search)) window.__studio={items,get cur(){ return cur; },viewAt,ed,video,toOut,motionOf,trackGrid,G,analysisReady,fx,depth:()=>depthData,L:()=>L,trackA,linksOf,objsOf,chooseDets};
 })();
 </script>
 </body>

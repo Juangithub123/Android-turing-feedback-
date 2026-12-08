@@ -27,6 +27,20 @@ En video: recortá el inicio y el fin, elegí 24, 30 o 60 fps y usá **Vista pre
   - **Uniones y estelas:** cadena, vecinos, red, plexus (se desvanece con la distancia) o al centro; estela del recorrido de cada mancha.
   - **Etiquetas:** número, número y posición, o todo (área y velocidad), con prefijo propio y tamaño; panel de datos con la lista de manchas.
 
+### Efectos de tiempo (solo video, se ven al reproducir)
+
+- **Detección de movimiento:** compara cada cuadro con el de hace un rato, con un fondo aprendido o con el primer cuadro. Se ajustan umbral, tiempo comparado, limpieza y fade. Muestra la máscara, solo lo que se mueve o el movimiento acumulado (con fade o sin borrar) sobre negro, blanco, el video o el fondo quieto.
+- **Slit-scan:** imagen barrida (vertical, horizontal, diagonal o radial) o rendija fija, con duración y franjas.
+- **Desplazamiento temporal:** el atraso depende de la profundidad, las luces, las sombras, el movimiento o un ruido.
+- **Estelas y exposición:** de movimiento, larga exposición, luces (light trails), claras u oscuras; con duración o sin borrar.
+
+### Profundidad y píxeles (fotos y video)
+
+- **Profundidad:** niebla, foco, curvas de nivel, mapa, recorte, relieve y escáner.
+- **Pixel sorting:** dirección, clave (luz, tono, saturación), rango, largo e irregularidad.
+
+**Aplicar en** limita una capa a lo que se mueve, lo quieto, lo cercano o lo lejano. También está en Revelado, Película y Riso.
+
 ## Tiempo y movimiento (pestaña Capas, en videos)
 
 **Armar hyperlapse** activa velocidad, clavado y estabilización, y abre el editor para elegir el punto. Cada paso es una capa aparte, en este orden:
