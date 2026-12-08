@@ -27,21 +27,23 @@ En video: recortá el inicio y el fin, elegí 24, 30 o 60 fps y usá **Vista pre
   - **Uniones y estelas:** cadena, vecinos, red, plexus (se desvanece con la distancia) o al centro; estela del recorrido de cada mancha.
   - **Etiquetas:** número, número y posición, o todo (área y velocidad), con prefijo propio y tamaño; panel de datos con la lista de manchas.
 
-## Movimiento (pestaña de video)
+## Tiempo y movimiento (pestaña Capas, en videos)
 
-- **Seguimiento de punto:** **Elegir y trackear punto** abre el editor.
+**Armar hyperlapse** activa velocidad, clavado y estabilización, y abre el editor para elegir el punto. Cada paso es una capa aparte, en este orden:
+
+1. **Velocidad:** 2× a 32×, sin audio.
+2. **Trackeo de punto:** **Solo los que quedan** trackea nada más que los cuadros del video acelerado (rápido, con saltos más grandes); 5 a 30 por segundo agrega intermedios y se pierde menos.
   - Tocá la imagen sobre lo que querés seguir. El recuadro chico es **lo que se sigue** y el punteado es el **área de búsqueda**; los dos se agrandan desde su esquina o con los deslizadores.
   - **Keyframes (◆):** se agrega uno cada vez que movés el punto a mano, en cualquier momento del clip. Tocá un rombo en la línea de tiempo (o **‹ ◆** / **◆ ›**) para elegirlo; **Quitar ◆** lo borra.
   - **Trackear ▶** o **◀ Trackear** siguen el punto a la vista hasta el próximo keyframe. **Trackear desde** elige el arranque: el **último ◆** que pusiste, el **◆ elegido** o el **cursor**. Solo se reemplaza lo que se va encontrando; lo demás queda como estaba.
   - **Si se pierde:** **Seguir e interpolar** sigue buscando y, cuando lo reencuentra, completa el hueco (en curva o recta); **Frenar** se detiene ahí.
   - **Línea de tiempo:** turquesa bien, ámbar dudoso, violeta interpolado, rojo sin punto. El rombo ámbar es desde donde va a arrancar. **Ir a lo dudoso** salta al próximo tramo con problemas.
   - **Cortar ▶** y **◀ Cortar** borran desde el cuadro actual; **Deshacer** lo recupera.
-  - **Marcador:** mira, esquinas o punto, con estela y etiqueta con coordenadas.
-  - **Centrar encuadre:** el recorte sigue al punto (con suavizado). Necesita margen para moverse: si el punto se va lejos, la app avisa y sugiere subir el **Margen** o el **Zoom**.
-- **Estabilizar:** estima el movimiento de la cámara entre cuadros (traslación, giro y escala, descartando lo que se mueve distinto), lo suaviza y recorta para compensar el temblor.
-- **Hyperlapse:** velocidad 2× a 16×, combinable con estabilizar y centrar en un punto (hyperlapse anclado). **Mezcla de cuadros** promedia cuadros intermedios para dar desenfoque de movimiento. En hyperlapse no se copia el audio.
-
-El análisis de cámara se hace solo al exportar; con **Analizar cámara** se puede ver antes en la vista previa.
+3. **Interpolar y suavizar:** completa los huecos (curva o recta) y suaviza el recorrido. En 0% el punto queda clavado.
+4. **Clavar al centro:** el punto queda fijo en el centro todo el video. **Zoom máximo** limita cuánto se amplía; si falta imagen en los bordes, se completa con espejo, desenfoque o negro. La app dice qué zoom haría falta para no completar nada.
+5. **Estabilizar cámara:** sin punto corrige temblor, giro y zoom; con el punto clavado, solo giro y saltos de zoom. Se analiza al exportar, o con **Analizar cámara**.
+6. **Mezcla de cuadros:** promedia cuadros salteados para dar desenfoque de movimiento.
+7. **Marcador:** mira, esquinas o punto, con estela y etiqueta.
 
 ## Looks incluidos
 
