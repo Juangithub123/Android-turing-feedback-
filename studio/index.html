@@ -577,7 +577,7 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
 
 <div class="toast off" id="toast" role="status"></div>
 
-<script src="fx.js?v=1"></script>
+<script src="fx.js?v=2"></script>
 <script>
 (() => {
 "use strict";
@@ -884,7 +884,7 @@ function renderFrame(it,src,W,H,look,o={}){
   gl.pixelStorei(gl.UNPACK_ALIGNMENT,4); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,comp); gl.generateMipmap(gl.TEXTURE_2D);
   // efectos de tiempo, profundidad y píxeles: devuelven otra textura para el look
   let R={tex,uni:{}}; const E=o.thumb?fxThumb:fx;
-  if(!o.bypass&&E.needs(look).any) R=E.run({tex,W,H,look,t:it.kind==="vid"&&!o.thumb?o.outT:null,fps:o.fps||30,budget:o.exporting?220e6:110e6,useDepth:!o.thumb&&depthFor===it,cols:{motion:hex3(find(HUDCOLS,look.motion.col)[2]),depth:hex3(find(HUDCOLS,look.depth.col)[2])}});
+  if(!o.bypass&&E.needs(look).any) R=E.run({tex,W,H,look,gap:!o.exporting&&E.needs(look).depth?2:0.6,t:it.kind==="vid"&&!o.thumb?o.outT:null,fps:o.fps||30,budget:o.exporting?220e6:110e6,useDepth:!o.thumb&&depthFor===it,cols:{motion:hex3(find(HUDCOLS,look.motion.col)[2]),depth:hex3(find(HUDCOLS,look.depth.col)[2])}});
   gl.useProgram(prog); gl.viewport(0,0,W,H); [R.tex,R.uni.uMot?R.uni.uMot.t:E.black,R.uni.uDep||E.black].forEach((t,i)=>{ gl.activeTexture(gl.TEXTURE0+i); gl.bindTexture(gl.TEXTURE_2D,t); });
   for(const k of ["uMotOk","uDepOk","uDepK","uDepS"]) gl.uniform1f(U(k),R.uni[k]||0); gl.uniform1i(U("gMask"),StudioFX.MASKS[look.grade.mask]); gl.uniform1i(U("fMask"),StudioFX.MASKS[look.film.mask]); gl.uniform1i(U("rMask"),StudioFX.MASKS[look.riso.mask]);
   const u=Math.min(W,H)/1080, g=look.grade, f=look.film, r=look.riso;
@@ -933,6 +933,8 @@ function previewSize(it){
   const lim=Math.min(1280,Math.max(st.clientWidth,st.clientHeight)*Math.min(2,devicePixelRatio||1));
   const k=Math.min(1,lim/Math.max(W,H)); return [2*Math.round(W*k/2),2*Math.round(H*k/2)];
 }
+function showFrame(it,src,W,H,opts){
+  renderFrame(it,src,W,H,L,opts); if(view.width!==W||view.height!==H){ view.width=W; view.height=H; } vctx.drawImage(out,0,0); }
 function loop(){
   requestAnimationFrame(loop);
   if(cur<0||busyExport) return;
@@ -948,11 +950,11 @@ function loop(){
   if(it.kind==="vid"&&video.readyState<2) { dirty=true; return; }
   const [W,H]=previewSize(it), src=it.kind==="img"?it.bitmap:video;
   const tNow=it.kind==="vid"?(!video.paused&&vfT>=0?vfT+SEEK:video.currentTime):0;
-  renderFrame(it,src,W,H,L,{bypass:showOrig,seed:frameSeed++,t:it.kind==="vid"?tNow-it.trim[0]:0,srcT:tNow,outT:(tNow-it.trim[0])/(it.kind==="vid"?motionOf(it).speed:1),fps:30,view:viewAt(it,tNow),
-    blobFrame:cur+"|"+tNow.toFixed(3)+"|"+W, blobKey:cur+"|"+tNow.toFixed(3)+"|"+W+"|"+JSON.stringify(L.blobs)});
-  if(view.width!==W||view.height!==H){ view.width=W; view.height=H; }
-  vctx.drawImage(out,0,0);
-  if(!showOrig&&fx.needs(L).depth) depthPreview(it,tNow,W,H);
+  const opts={bypass:showOrig,seed:frameSeed++,t:it.kind==="vid"?tNow-it.trim[0]:0,srcT:tNow,outT:(tNow-it.trim[0])/(it.kind==="vid"?motionOf(it).speed:1),fps:30,view:viewAt(it,tNow),
+    blobFrame:cur+"|"+tNow.toFixed(3)+"|"+W, blobKey:cur+"|"+tNow.toFixed(3)+"|"+W+"|"+JSON.stringify(L.blobs)};
+  // con profundidad, un cuadro se muestra recién cuando está SU mapa: si no, la silueta queda corrida
+  if(!showOrig&&fx.needs(L).depth&&!depthErr&&!depthReady(it,src,tNow,W,H,opts)) return;
+  showFrame(it,src,W,H,opts);
   if(looksDirty){ looksDirty=false; setTimeout(renderLookThumbs,30); }
 }
 requestAnimationFrame(loop);
@@ -1094,15 +1096,17 @@ function ensureSeg(onp){
 }
 
 /* ---------- mapa de profundidad (Depth Anything V2 de Turing Vision) ---------- */
-let dSess=null, dLoading=null, depthFor=null, depthData=null, depthKey="", depthBusy=false, depthErr="", dLo=null, dHi=null, depthT=0;
+let dSess=null, dLoading=null, depthFor=null, depthData=null, depthBusy=false, depthErr="", dLo=null, dHi=null, depthT=0, depthShown=-1;
 const DEPTH_URL="../vision/depth-anything-v2-small-q8.onnx", pc=document.createElement("canvas"), pcx=pc.getContext("2d",{willReadFrequently:true});
 function ensureDepth(onp){
   if(dSess) return Promise.resolve(dSess); if(dLoading) return dLoading;
   return dLoading=loadModel(DEPTH_URL,{extra:{session:{disable_quant_qdq:"1"}}},onp).then(s=>dSess=s).finally(()=>{ dLoading=null; });
 }
-function resetDepth(){ depthFor=null; depthData=null; depthKey=""; dLo=dHi=null; fx.setDepth(null); }
-// calcula el mapa del cuadro encuadrado (comp). smooth: sigue al anterior, para que no parpadee
-function runDepth(it,W,H,smooth){
+const dCache=new Map(), DCACHE=260; // mapas de la vista previa por cuadro (16 bits, ~0,2 MB cada uno)
+function resetDepth(){ depthFor=null; depthData=null; dLo=dHi=null; fx.setDepth(null); }
+function useMap(it,m){ if(m.q){ const d=new Float32Array(m.q.length); for(let i=0;i<d.length;i++) d[i]=m.q[i]/65535; m={d,w:m.w,h:m.h}; } depthData=m; depthFor=it; fx.setDepth(m.d,m.w,m.h); }
+// calcula el mapa del cuadro encuadrado (comp). dt = segundos desde el mapa anterior (0 = no hay): suaviza el parpadeo sin dejar fantasmas
+function runDepth(it,W,H,dt){
   const S=+L.depth.res||252, q=v=>Math.max(112,Math.round(v/14)*14), dw=W>=H?q(S*W/H):S, dh=W>=H?S:q(S*H/W);
   pc.width=dw; pc.height=dh; pcx.drawImage(comp,0,0,W,H,0,0,dw,dh);
   const px=pcx.getImageData(0,0,dw,dh).data, A=dw*dh, inp=new Float32Array(3*A), mean=[0.485,0.456,0.406], std=[0.229,0.224,0.225];
@@ -1110,21 +1114,33 @@ function runDepth(it,W,H,smooth){
   const p=segQ.then(async()=>{
     const r=(await dSess.run({[dSess.inputNames[0]]:new ort.Tensor("float32",inp,[1,3,dh,dw])}))[dSess.outputNames[0]], w=r.dims[r.dims.length-1], h=r.dims[r.dims.length-2], D=r.data;
     const st=Math.max(1,Math.floor(D.length/4000)), smp=[]; for(let i=0;i<D.length;i+=st) smp.push(D[i]); smp.sort((a,b)=>a-b);
-    let lo=smp[Math.floor(smp.length*0.02)], hi=smp[Math.floor(smp.length*0.98)]; const prev=smooth&&depthFor===it&&depthData&&depthData.d.length===D.length?depthData.d:null;
-    if(prev&&dLo!==null){ lo=dLo+(lo-dLo)*0.3; hi=dHi+(hi-dHi)*0.3; } dLo=lo; dHi=hi;
-    const k=1/Math.max(1e-6,hi-lo), n=new Float32Array(D.length); for(let i=0;i<n.length;i++){ const v=clamp((D[i]-lo)*k,0,1); n[i]=prev?prev[i]*0.35+v*0.65:v; }
-    depthData={d:n,w,h}; depthFor=it; fx.setDepth(n,w,h); });
+    let lo=smp[Math.floor(smp.length*0.02)], hi=smp[Math.floor(smp.length*0.98)]; const near=dt>0&&dt<0.25&&depthFor===it&&dLo!==null, prev=near&&dt<0.1&&depthData&&depthData.d.length===D.length?depthData.d:null;
+    if(near){ const a=1-Math.exp(-dt/0.1); lo=dLo+(lo-dLo)*a; hi=dHi+(hi-dHi)*a; } dLo=lo; dHi=hi;
+    const k=1/Math.max(1e-6,hi-lo), n=new Float32Array(D.length); for(let i=0;i<n.length;i++){ const v=clamp((D[i]-lo)*k,0,1); if(prev){ const e=Math.abs(v-prev[i])/0.06; n[i]=v+(prev[i]-v)*0.5/(1+e*e*e*e); } else n[i]=v; } // solo se promedia donde casi no cambió
+    useMap(it,{d:n,w,h}); });
   segQ=p.catch(()=>{}); return p;
 }
-// en la vista previa el mapa se calcula cuando se puede; al reproducir va un poco atrás
-async function depthPreview(it,t,W,H){
-  const v=viewAt(it,t), key=[items.indexOf(it),t.toFixed(3),W,H,L.depth.res,v.cx.toFixed(1),v.cy.toFixed(1),v.sw.toFixed(1)].join("|"); if(depthBusy||depthKey===key||depthErr) return;
-  depthBusy=true;
-  try{
-    if(!dSess){ const say=f=>{ $("depthNote").textContent="Descargando el modelo de profundidad… "+Math.round(f*100)+"%"; }; say(0); toast("Cargando el modelo de profundidad (27 MB la primera vez)…",4000); await ensureDepth(say); dirty=true; syncUI(); }
-    else { const sm=!video.paused&&Math.abs(t-depthT)<1.5; depthT=t; depthKey=key; await runDepth(it,W,H,sm); if(!busyExport) dirty=true; }
-  }catch(e){ console.error(e); depthErr=String(e.message||e); toast("No se pudo usar la profundidad: "+depthErr,5000); syncUI(); }
-  depthBusy=false;
+// Vista previa: ¿está el mapa de este cuadro? Si no, guarda el cuadro, calcula su mapa y después los muestra juntos.
+const holdC=document.createElement("canvas"), hcx=holdC.getContext("2d");
+function depthReady(it,src,t,W,H,opts){
+  if(!dSess){ loadDepthPreview(); return true; } // mientras baja el modelo se ve sin profundidad
+  const v=opts.view, key=[it.url||items.indexOf(it),t.toFixed(3),W,H,L.depth.res,v.cx.toFixed(1),v.cy.toFixed(1),v.sw.toFixed(1),v.angle.toFixed(4)].join("|"), hit=dCache.get(key);
+  if(hit){ useMap(it,hit); depthShown=t; return true; }
+  if(depthBusy){ if(it.kind!=="vid"||video.paused) dirty=true; return false; }
+  depthBusy=true; if(comp.width!==W||comp.height!==H){ comp.width=W; comp.height=H; } drawView(cctx,src,W,H,v); holdC.width=W; holdC.height=H; hcx.drawImage(comp,0,0);
+  const dt=it.kind==="vid"?t-depthT:0, start=items[cur]; depthT=t;
+  runDepth(it,W,H,dt).then(()=>{
+    const m=depthData, q=new Uint16Array(m.d.length); for(let i=0;i<q.length;i++) q[i]=m.d[i]*65535+0.5; if(dCache.size>=DCACHE) dCache.delete(dCache.keys().next().value); dCache.set(key,{q,w:m.w,h:m.h});
+    if(busyExport||editMode||items[cur]!==start||showOrig) return;
+    if(it.kind!=="vid"||video.paused){ dirty=true; return; }
+    if(t<depthShown&&depthShown-t<1) return; // ya se mostró uno posterior que estaba guardado
+    depthShown=t; comp.width=W; comp.height=H; cctx.drawImage(holdC,0,0); showFrame(it,holdC,W,H,{...opts,prepared:true});
+  }).catch(e=>{ console.error(e); depthErr=String(e.message||e); toast("No se pudo usar la profundidad: "+depthErr,5000); dirty=true; syncUI(); }).finally(()=>{ depthBusy=false; });
+  return false;
+}
+async function loadDepthPreview(){
+  if(dLoading) return; const say=f=>{ $("depthNote").textContent="Descargando el modelo de profundidad… "+Math.round(f*100)+"%"; }; say(0); toast("Cargando el modelo de profundidad (27 MB la primera vez)…",4000);
+  try{ await ensureDepth(say); }catch(e){ console.error(e); depthErr=String(e.message||e); toast("No se pudo usar la profundidad: "+depthErr,5000); } dirty=true; syncUI();
 }
 const lb=document.createElement("canvas"), lbx=lb.getContext("2d",{willReadFrequently:true});
 const mSmall=document.createElement("canvas"), msx=mSmall.getContext("2d");
@@ -2063,7 +2079,7 @@ const baseName=it=>it.name.replace(/\.[^.]+$/,"").slice(0,40);
 
 async function exportPhoto(it){
   const rect=cropRect(it), [W,H]=outSize(it,rect);
-  if(fx.needs(L).depth){ $("progInfo").textContent="Calculando la profundidad…"; await ensureDepth(f=>setProg(f,"Descargando modelo de profundidad… "+Math.round(f*100)+"%")); comp.width=W; comp.height=H; drawView(cctx,it.bitmap,W,H,viewAt(it,0)); await runDepth(it,W,H,false); depthKey=""; }
+  if(fx.needs(L).depth){ $("progInfo").textContent="Calculando la profundidad…"; await ensureDepth(f=>setProg(f,"Descargando modelo de profundidad… "+Math.round(f*100)+"%")); comp.width=W; comp.height=H; drawView(cctx,it.bitmap,W,H,viewAt(it,0)); await runDepth(it,W,H,0); }
   renderFrame(it,it.bitmap,W,H,L,{seed:7});
   const blob=await new Promise(r=>out.toBlob(r,"image/jpeg",0.95));
   return new File([blob],"turing-"+baseName(it)+"-"+stamp()+".jpg",{type:"image/jpeg"});
@@ -2093,7 +2109,7 @@ async function exportVideo(it,preview){
         for(const k of [...buf.keys()]) if(k<i-c.n*c.delay){ buf.get(k).bmp.close(); buf.delete(k); }
         opts.clones=(x)=>drawClones(x,W,H,buf,i,curCut,c);
       }
-      if(useDepth) await runDepth(it,W,H,i>0);
+      if(useDepth) await runDepth(it,W,H,i>0?1/fps:0);
       renderFrame(it,video,W,H,L,opts);
       if(i%3===0) mirrorProg();
     },
@@ -2174,7 +2190,7 @@ function syncUI(){
   bound.forEach(f=>f());
   const it=cur>=0?items[cur]:null, isVid=it&&it.kind==="vid";
   $("tabVideo").hidden=!isVid; $("motionBox").hidden=$("timeBox").hidden=$("timeSect").hidden=!isVid;
-  if(!dLoading) $("depthNote").textContent=depthErr?"No se pudo cargar: "+depthErr:(dSess?"Modelo listo. ":"La primera vez descarga un modelo de 27 MB. ")+"La distancia y el rango también definen Cerca y Lejos en Aplicar en."; if(!isVid&&activeTab==="video") activeTab="looks";
+  if(!dLoading) $("depthNote").textContent=depthErr?"No se pudo cargar: "+depthErr:(dSess?"Modelo listo. ":"La primera vez descarga un modelo de 27 MB. ")+(isVid&&dSess?"Al reproducir, la primera vuelta va a los saltos porque calcula cada cuadro; las siguientes van más fluidas. ":"")+"La distancia y el rango también definen Cerca y Lejos en Aplicar en."; if(!isVid&&activeTab==="video") activeTab="looks";
   document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===activeTab)));
   ["looks","layers","format","video"].forEach(t=>$("panel-"+t).hidden=!!editMode||t!==activeTab);
   $("panel-edit").hidden=!editMode; edSync();
@@ -2194,7 +2210,7 @@ function syncUI(){
     $("trimAV").textContent=fmtS(it.trim[0]); $("trimBV").textContent=fmtS(it.trim[1]); $("playBtn").textContent=video.paused?"Reproducir":"Pausa"; }
 }
 buildLooks(); syncUI(); takeShared();
-if(/[?&]debug\b/.test(location.search)) window.__studio={items,get cur(){ return cur; },viewAt,ed,video,toOut,motionOf,trackGrid,G,analysisReady,fx,depth:()=>depthData,L:()=>L,trackA,linksOf,objsOf,chooseDets};
+if(/[?&]debug\b/.test(location.search)) window.__studio={items,get cur(){ return cur; },viewAt,ed,video,toOut,motionOf,trackGrid,G,analysisReady,fx,depth:()=>depthData,dCache,L:()=>L,trackA,linksOf,objsOf,chooseDets};
 })();
 </script>
 </body>

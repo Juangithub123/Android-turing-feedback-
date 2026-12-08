@@ -185,7 +185,7 @@ window.StudioFX=function(gl){
      Devuelve {tex, uni}: la imagen final (con mipmaps) y lo que necesita el shader del look para sus máscaras */
   function run(o){
     const L=o.look, N=needs(L), {W,H}=o, time=o.t!=null, t=o.t||0; if(S.W!==W||S.H!==H){ wipe(); S.W=W; S.H=H; lastT=null; }
-    if(time&&lastT!=null&&(t<lastT-1e-4||t-lastT>0.6)) reset();
+    if(time&&lastT!=null&&(t<lastT-1e-4||t-lastT>(o.gap||0.6))) reset();
     const isNew=time&&(lastT==null||t>lastT+1e-4), dt=lastT==null?1/o.fps:Math.min(0.6,t-lastT); if(isNew){ S.dt=dt; lastT=t; }
     const d=S.dt||1/o.fps, D=L.depth; gl.disable(gl.BLEND);
     com={uDep:dep,uDepOk:o.useDepth&&depOk?1:0,uDepK:D.focus,uDepS:0.02+D.range*0.25,uMotOk:0};

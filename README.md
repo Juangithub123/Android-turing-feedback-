@@ -129,7 +129,7 @@ Orden: slit-scan y desplazamiento → movimiento → estelas → profundidad →
 - **Historial** (`ring`): textura con capas, hasta 128 cuadros. Si no entra en `budget` (110 MB en vista previa, 220 MB al exportar) baja la resolución de los cuadros viejos.
 - **Movimiento:** `diff` compara en chico (480 px) con un cuadro anterior, el fondo aprendido o el primer cuadro. Con `hole` compara contra ocho momentos y se queda con la menor diferencia, para no tomar como movimiento el fondo que queda al descubierto. `grow` da la máscara (r) y el interior seguro (g), que es lo único que pisa color ya acumulado. `acc` guarda color y máscara con su fade.
 - **Máscaras** (`mk`, "Aplicar en"): todo, lo que se mueve, lo quieto, cerca o lejos. Las usan los efectos y también revelado, película y riso. `needs(look)` dice qué hay que calcular, aunque la capa de detección o de profundidad esté apagada.
-- **Profundidad:** `runDepth` en `index.html`, con el modelo de Vision. Al exportar, cuadro por cuadro; en la vista previa, cuando se puede.
+- **Profundidad:** `runDepth` en `index.html`, con el modelo de Vision. Al exportar, cuadro por cuadro. En la vista previa, `depthReady` muestra cada cuadro **solo con su propio mapa** (nunca con el del anterior, que deja la silueta corrida) y guarda los mapas en `dCache` para la próxima vuelta.
 - **Pixel sorting:** en la CPU (`sortPixels`), con la máscara en el canal alfa.
 - Si cambia `fx.js`, subir el número en `<script src="fx.js?v=N">` para que el teléfono no use la versión guardada.
 
