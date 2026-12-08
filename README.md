@@ -51,6 +51,7 @@ vision/index.html       Turing Vision
 vision/yolo11n-seg.onnx segmentación, 12 MB (también lo usa Studio para los clones)
 vision/depth-anything-v2-small-q8.onnx   profundidad, 27 MB
 studio/index.html       Turing Studio
+studio/fx.js            motor de efectos de tiempo, movimiento, profundidad y pixel sorting (WebGL2)
 studio/sw.js            service worker: solo recibe los archivos compartidos desde la galería
 studio/manifest.webmanifest, icon-192.png, icon-512.png   app instalable + share target
 tools/smoke-test.mjs    prueba automática en Chromium
@@ -95,8 +96,9 @@ Todo está en `studio/index.html`. El JS está dividido en secciones con comenta
 1. **Encuadre** (`viewAt` → `drawView`): centro, tamaño y giro en el original. Sale del formato y el zoom; si hay análisis, del punto seguido (centrar) o de la cámara suavizada (estabilizar). Se dibuja en el lienzo `comp` al tamaño de salida.
 2. **Clones** (si la capa está activa en un video): recorte del sujeto con YOLO11n-seg (`cutout`) y copias atrasadas (`drawClones`). Solo en la exportación y la vista previa renderizada, porque necesita los cuadros anteriores.
 3. **Manchas, detección** (`detectBlobs`) sobre `comp`.
-4. **WebGL2**, una sola pasada (`FS`): revelado → riso (tintas corridas o duotono con semitono) → película (halación, difusión, viñeta, grano). Resultado en `out`.
-5. **Encima de `out`:** manchas (`drawBlobs`), marcador del punto (`drawMarker`) y capa de archivo (`drawHud`).
+4. **Efectos** (`fx.run`, en `studio/fx.js`), si hay alguno activo: ver abajo.
+5. **WebGL2**, una sola pasada (`FS`): revelado → riso (tintas corridas o duotono con semitono) → película (halación, difusión, viñeta, grano). Resultado en `out`.
+6. **Encima de `out`:** manchas (`drawBlobs`), marcador del punto (`drawMarker`) y capa de archivo (`drawHud`).
 
 La vista previa (`loop`) llama a `renderFrame` a resolución de pantalla; la exportación, al tamaño de salida. Las animaciones (grano, código de tiempo) usan el **tiempo del video**, no el reloj, para que el resultado exportado sea parejo.
 
@@ -118,6 +120,18 @@ Orden: velocidad → trackeo → interpolar y suavizar → clavar al centro → 
 - Suavizado gaussiano con **reflexión impar** en los bordes (`gauss`) para que un paneo no quede atrasado al principio y al final.
 - **Estabilizar sin punto:** el encuadre se corre por la diferencia entre el movimiento real y el suavizado (`camAt`), dentro del **margen**.
 - **Hyperlapse:** `speed` en `FrameExport.run` (muestrea el original más rápido; sin audio).
+
+### Efectos de tiempo, movimiento, profundidad y píxeles (`studio/fx.js`)
+
+Orden: slit-scan y desplazamiento → movimiento → estelas → profundidad → pixel sorting → look. Los shaders están en `FS` y cada paso se dibuja con `pass(nombre, destino, valores)`.
+
+- **Tiempo:** todo se mide en segundos **de salida** (`outT`). Si el tiempo retrocede o salta más de 0,6 s, el estado se borra. Cada estado guarda `prev` y `cur`, así cambiar un ajuste en pausa recalcula el mismo cuadro sin avanzar.
+- **Historial** (`ring`): textura con capas, hasta 128 cuadros. Si no entra en `budget` (110 MB en vista previa, 220 MB al exportar) baja la resolución de los cuadros viejos.
+- **Movimiento:** `diff` compara en chico (480 px) con un cuadro anterior, el fondo aprendido o el primer cuadro. Con `hole` compara contra ocho momentos y se queda con la menor diferencia, para no tomar como movimiento el fondo que queda al descubierto. `grow` da la máscara (r) y el interior seguro (g), que es lo único que pisa color ya acumulado. `acc` guarda color y máscara con su fade.
+- **Máscaras** (`mk`, "Aplicar en"): todo, lo que se mueve, lo quieto, cerca o lejos. Las usan los efectos y también revelado, película y riso. `needs(look)` dice qué hay que calcular, aunque la capa de detección o de profundidad esté apagada.
+- **Profundidad:** `runDepth` en `index.html`, con el modelo de Vision. Al exportar, cuadro por cuadro; en la vista previa, cuando se puede.
+- **Pixel sorting:** en la CPU (`sortPixels`), con la máscara en el canal alfa.
+- Si cambia `fx.js`, subir el número en `<script src="fx.js?v=N">` para que el teléfono no use la versión guardada.
 
 ### Objetos para clones
 
@@ -218,10 +232,9 @@ Con videos sintéticos de los que se conoce el movimiento real: una escena más 
 Conversadas y no hechas todavía, más o menos en orden de interés:
 
 - **Probar todo en el teléfono** y ajustar valores por defecto con material real (viajes, gente, carteles).
-- **Más efectos de tiempo:** slit-scan, desplazamiento temporal guiado por profundidad (lo cercano en el presente, lo lejano en el pasado), estelas de movimiento.
-- **Traer a Studio** la profundidad y la segmentación de Vision como capas (niebla, foco, curvas de nivel; retrato, recorte).
+- **Traer a Studio** la segmentación de Vision como capa y como máscara (retrato, recorte).
 - **Manchas** a partir de detecciones de YOLO o de la máscara de segmentación; zona de interés para la detección.
-- **Más looks de imagen:** pixel sorting (por máscara o por franja de profundidad), tramado 1 bit, ASCII, LUTs `.cube`.
+- **Más looks de imagen:** tramado 1 bit, ASCII, LUTs `.cube`.
 - **Mejorar la imagen del teléfono:** reducción de ruido y mejora de resolución con un modelo chico.
 - **Looks:** reordenar capas, exportar e importar looks como archivo para compartirlos.
 - Audio en hyperlapse (acelerado o un fragmento elegido).
