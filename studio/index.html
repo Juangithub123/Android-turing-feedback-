@@ -114,6 +114,15 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-8px}
 input[type=range].hue::-moz-range-track{height:6px;background:linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
 [data-when][hidden]{display:none!important}
 
+#motionBox{display:flex;flex-direction:column;gap:12px}
+#motionBox[hidden]{display:none}
+.sect{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.sect b{font-family:var(--display);font-weight:800;font-size:15px}
+.sect span{color:var(--muted);font-size:10px}
+.lh{flex:1;padding:10px 0;font:500 11px/1 var(--mono);letter-spacing:.05em;text-transform:uppercase}
+.lh span{display:flex;flex-direction:column;gap:3px}
+.lh small{font-weight:400;color:var(--muted);text-transform:none;letter-spacing:0;font-size:10px}
+
 /* editor de punto y objetos */
 body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hint{display:none!important}
 .panel.edit{height:min(46vh,380px);gap:10px}
@@ -175,7 +184,6 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
     <button class="tab" role="tab" data-tab="layers">Capas</button>
     <button class="tab" role="tab" data-tab="format">Formato</button>
     <button class="tab" role="tab" data-tab="video" id="tabVideo" hidden>Video</button>
-    <button class="tab" role="tab" data-tab="motion" id="tabMotion" hidden>Movimiento</button>
   </nav>
 
   <div class="panel" id="panel-looks" role="tabpanel">
@@ -187,6 +195,69 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
   </div>
 
   <div class="panel" id="panel-layers" role="tabpanel" hidden>
+    <div id="motionBox">
+      <div class="sect"><b>Tiempo y movimiento</b><span>de este video · en este orden</span></div>
+      <p class="note" id="motionNote">—</p>
+      <div class="acts"><button class="act pri" id="hyperBtn">Armar hyperlapse</button></div>
+      <div class="layer" id="M-speed" data-open="false">
+        <div class="layer-h"><button class="sw" role="switch" data-m="speedOn"><span>1 · Velocidad<small>acelera el video</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+        <div class="layer-b">
+          <div class="chips" data-mchips="speedV"></div>
+          <p class="note" id="speedNote"></p>
+        </div>
+      </div>
+      <div class="layer" id="M-track" data-open="true">
+        <div class="layer-h"><div class="lh"><span>2 · Trackeo de punto<small id="ptState">sin punto</small></span></div><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+        <div class="layer-b">
+          <div class="row"><div class="lab">Qué cuadros trackear</div><div class="chips" data-mchips="trate"></div></div>
+          <div class="acts"><button class="act pri" id="pickBtn">Elegir y trackear punto</button><button class="act" id="clearPt">Quitar punto</button></div>
+          <p class="note" id="ptNote">—</p>
+        </div>
+      </div>
+      <div class="layer" id="M-interp" data-open="false">
+        <div class="layer-h"><button class="sw" role="switch" data-m="interp"><span>3 · Interpolar y suavizar<small>el recorrido del punto</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+        <div class="layer-b">
+          <div class="row"><div class="lab">Completar huecos en</div><div class="chips" data-mchips="tgap"></div></div>
+          <div class="row"><div class="lab">Suavizado <b data-mv="tsmooth"></b></div><input type="range" data-mk="tsmooth" min="0" max="1" step="0.01"></div>
+          <p class="note">En 0% el punto queda clavado. Más suavizado deja pasar el temblor de la cámara. Apagado, en los huecos el punto se queda quieto.</p>
+        </div>
+      </div>
+      <div class="layer" id="M-lock" data-open="false">
+        <div class="layer-h"><button class="sw" role="switch" data-m="lock"><span>4 · Clavar al centro<small>el punto trackeado no se mueve</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+        <div class="layer-b">
+          <div class="row"><div class="lab">Zoom máximo <b data-mv="lockMax"></b></div><input type="range" data-mk="lockMax" min="1" max="4" step="0.05"></div>
+          <div class="row"><div class="lab">Si falta imagen en los bordes</div><div class="chips" data-mchips="lockFill"></div></div>
+          <p class="note" id="lockNote"></p>
+        </div>
+      </div>
+      <div class="layer" id="M-stab" data-open="false">
+        <div class="layer-h"><button class="sw" role="switch" data-m="stab"><span>5 · Estabilizar cámara<small>temblor, giro y zoom</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+        <div class="layer-b">
+          <div class="row"><div class="lab">Suavizado <b data-mv="stabSmooth"></b></div><input type="range" data-mk="stabSmooth" min="0" max="1" step="0.01"></div>
+          <div class="row"><div class="lab">Margen <b data-mv="margin"></b></div><input type="range" data-mk="margin" min="0" max="0.4" step="0.01"></div>
+          <div class="acts"><button class="act" id="analyzeBtn">Analizar cámara</button></div>
+          <p class="note" id="stabNote"></p>
+        </div>
+      </div>
+      <div class="layer" id="M-blend" data-open="false">
+        <div class="layer-h"><button class="sw" role="switch" data-m="blendOn"><span>6 · Mezcla de cuadros<small>desenfoque de movimiento al acelerar</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+        <div class="layer-b">
+          <div class="row"><div class="lab">Cuadros intermedios <b data-mv="blendV"></b></div><input type="range" data-mk="blendV" min="1" max="6" step="1"></div>
+          <p class="note">Promedia cuadros que la aceleración saltea. Necesita <em>Velocidad</em> activada.</p>
+        </div>
+      </div>
+      <div class="layer" id="M-marker" data-open="false">
+        <div class="layer-h"><button class="sw" role="switch" data-m="marker"><span>7 · Marcador<small>dibuja el punto y su recorrido</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
+        <div class="layer-b">
+          <div class="chips" data-mchips="mstyle"></div>
+          <div class="grid2">
+            <div class="row"><div class="lab">Estela <b data-mv="trail"></b></div><input type="range" data-mk="trail" min="0" max="4" step="0.1"></div>
+            <div class="row"><div class="lab">Etiqueta</div><input type="text" data-mtext="mtext" maxlength="30" placeholder="PUNTO"></div>
+          </div>
+        </div>
+      </div>
+      <div class="sect"><b>Imagen</b><span>el look, para todos los archivos</span></div>
+    </div>
     <div class="layer" id="L-grade" data-open="false">
       <div class="layer-h"><button class="sw" role="switch" data-on="grade"><span>Revelado<small>exposición, contraste, color, tono partido</small></span><i></i></button><button class="layer-x" aria-label="Abrir ajustes">▾</button></div>
       <div class="layer-b">
@@ -354,31 +425,6 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
     <p class="note" id="sizeNote">—</p>
   </div>
 
-  <div class="panel" id="panel-motion" role="tabpanel" hidden>
-    <div class="row"><div class="lab">Seguimiento de punto</div>
-      <div class="acts"><button class="act pri" id="pickBtn">Elegir y trackear punto</button><button class="act" id="clearPt">Quitar punto</button></div>
-      <p class="note" id="ptNote">—</p></div>
-    <div class="grid2">
-      <button class="sw" role="switch" data-m="lock">Centrar encuadre<i></i></button>
-      <button class="sw" role="switch" data-m="marker">Marcador<i></i></button>
-    </div>
-    <div class="row"><div class="lab">Suavizado del centrado <b data-mv="lockSmooth"></b></div><input type="range" data-mk="lockSmooth" min="0" max="1" step="0.01"></div>
-    <div class="row"><div class="lab">Marcador</div><div class="chips" data-mchips="mstyle"></div></div>
-    <div class="grid2">
-      <div class="row"><div class="lab">Estela <b data-mv="trail"></b></div><input type="range" data-mk="trail" min="0" max="4" step="0.1"></div>
-      <div class="row"><div class="lab">Etiqueta</div><input type="text" data-mtext="mtext" maxlength="30" placeholder="PUNTO"></div>
-    </div>
-    <div class="row"><div class="lab">Velocidad · hyperlapse</div><div class="chips" data-mchips="speed"></div></div>
-    <button class="sw" role="switch" data-m="stab">Estabilizar<i></i></button>
-    <div class="grid2">
-      <div class="row"><div class="lab">Suavizado <b data-mv="stabSmooth"></b></div><input type="range" data-mk="stabSmooth" min="0" max="1" step="0.01"></div>
-      <div class="row"><div class="lab">Margen <b data-mv="margin"></b></div><input type="range" data-mk="margin" min="0" max="0.4" step="0.01"></div>
-    </div>
-    <div class="row"><div class="lab">Mezcla de cuadros <b data-mv="blend"></b></div><input type="range" data-mk="blend" min="0" max="6" step="1"></div>
-    <div class="acts"><button class="act" id="analyzeBtn">Analizar cámara</button></div>
-    <p class="note" id="motionNote">—</p>
-  </div>
-
   <div class="panel edit" id="panel-edit" hidden>
     <div class="edit-h"><b id="edTitle">Punto</b><button class="act" id="edUndo">Deshacer</button><button class="act pri" id="edDone">Listo</button></div>
     <canvas id="tl" aria-label="Línea de tiempo"></canvas>
@@ -394,8 +440,8 @@ body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hin
         <div class="row"><div class="lab">Área búsqueda <b data-mv="tsearch"></b></div><input type="range" data-mk="tsearch" min="1.5" max="8" step="0.1"></div>
       </div>
       <div class="row"><div class="lab">Exigencia <b data-mv="tmin"></b></div><input type="range" data-mk="tmin" min="0.3" max="0.9" step="0.01"></div>
-      <div class="row"><div class="lab">Muestras por segundo</div><div class="chips" data-mchips="trate"></div></div>
-      <p class="note">Más <em>área</em> aguanta movimientos bruscos, pero puede saltar a algo parecido. Más <em>exigencia</em> frena antes si duda. Más <em>muestras</em> sigue mejor lo rápido y tarda más: 15 alcanza para hyperlapse; a velocidad normal, 30 centra más firme.</p>
+      <div class="row"><div class="lab">Qué cuadros trackear</div><div class="chips" data-mchips="trate"></div></div>
+      <p class="note">Más <em>área</em> aguanta movimientos bruscos, pero puede saltar a algo parecido. Más <em>exigencia</em> frena antes si duda. <em>Solo los que quedan</em> trackea nada más que los cuadros del video acelerado: es más rápido, pero hay saltos grandes entre uno y otro. Con más por segundo se pierde menos.</p>
     </div>
     <div id="edObjsBox" hidden>
       <div class="row"><div class="lab">Qué clonar</div><div class="chips" data-chips="clones.target"></div></div>
@@ -454,6 +500,7 @@ function toast(msg,ms=3200){ const t=$("toast"); t.textContent=msg; t.classList.
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const deep=o=>JSON.parse(JSON.stringify(o));
 const ORT_URL="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js", ORT_DIST="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+const SEEK=0.001; // se busca apenas después del inicio de cada cuadro, igual que export-video.js
 const SEG_URL="../vision/yolo11n-seg.onnx";
 const COCO=["persona","bicicleta","auto","moto","avión","colectivo","tren","camión","barco","semáforo","hidrante","señal de pare","parquímetro","banco","pájaro","gato","perro","caballo","oveja","vaca","elefante","oso","cebra","jirafa","mochila","paraguas","cartera","corbata","valija","frisbee","esquís","snowboard","pelota","barrilete","bate","guante","skate","tabla de surf","raqueta","botella","copa","taza","tenedor","cuchillo","cuchara","bol","banana","manzana","sándwich","naranja","brócoli","zanahoria","pancho","pizza","dona","torta","silla","sillón","planta","cama","mesa","inodoro","tele","notebook","mouse","control remoto","teclado","celular","microondas","horno","tostadora","pileta","heladera","libro","reloj","florero","tijera","peluche","secador","cepillo de dientes"];
 
@@ -768,6 +815,7 @@ function drawHud(x,W,H,it,h,t,frame){
 
 /* ---------- vista previa ---------- */
 const view=$("view"), vctx=view.getContext("2d");
+let vfT=-1; if(video.requestVideoFrameCallback){ const f=(n,d)=>{ vfT=d.mediaTime; video.requestVideoFrameCallback(f); }; video.requestVideoFrameCallback(f); }
 let editMode=null; // null | "track" | "objs": ver "editor"
 let dirty=true, looksDirty=true, showOrig=false, frameSeed=0;
 function previewSize(it){
@@ -789,7 +837,7 @@ function loop(){
   if(!dirty) return; dirty=false;
   if(it.kind==="vid"&&video.readyState<2) { dirty=true; return; }
   const [W,H]=previewSize(it), src=it.kind==="img"?it.bitmap:video;
-  const tNow=it.kind==="vid"?video.currentTime:0;
+  const tNow=it.kind==="vid"?(!video.paused&&vfT>=0?vfT+SEEK:video.currentTime):0;
   renderFrame(it,src,W,H,L,{bypass:showOrig,seed:frameSeed++,t:it.kind==="vid"?tNow-it.trim[0]:0,srcT:tNow,view:viewAt(it,tNow),
     blobFrame:cur+"|"+tNow.toFixed(3)+"|"+W, blobKey:cur+"|"+tNow.toFixed(3)+"|"+W+"|"+JSON.stringify(L.blobs)});
   if(view.width!==W||view.height!==H){ view.width=W; view.height=H; }
@@ -999,12 +1047,15 @@ function drawClones(x,W,H,buf,i,curCut,c){
 }
 
 /* ---------- movimiento: seguimiento de punto, cámara (estabilizar / hyperlapse) y manchas ---------- */
-const MDEF={tfrom:"last",tlost:"go",tgap:"smooth",tbox:0.1,tsearch:4,tmin:0.55,trate:15,lock:false,lockSmooth:0.4,marker:true,mstyle:"reticle",trail:1.2,mtext:"",stab:false,stabSmooth:0.5,margin:0.12,speed:1,blend:0};
+const MDEF={tfrom:"last",tlost:"go",tgap:"smooth",tbox:0.1,tsearch:4,tmin:0.55,trate:15,interp:true,tsmooth:0,lock:false,lockMax:1.8,lockFill:"mirror",marker:false,mstyle:"reticle",trail:1.2,mtext:"",stab:false,stabSmooth:0.5,margin:0.12,speedOn:false,speedV:8,speed:1,blendOn:false,blendV:3,blend:0};
+// speed y blend son los valores efectivos: salen de los interruptores de cada capa
+function mSync(m){ m.speed=m.speedOn?m.speedV:1; m.blend=m.blendOn&&m.speed>1?m.blendV:0; }
+const pathSmooth=m=>m.interp?m.tsmooth:0, gapMode=m=>m.interp?m.tgap:"hold";
 function motionOf(it){ if(!it.motion) it.motion=deep(MDEF); return it.motion; }
 const needsCam=m=>!!m.stab;
 function analysisStep(m){ return m.speed>1?m.speed/G.fps:1/G.fps; }
 function analysisKey(it){ const m=motionOf(it);
-  return JSON.stringify([it.trim[0].toFixed(3),it.trim[1].toFixed(3),analysisStep(m).toFixed(4)]); }
+  return JSON.stringify([it.trim[0].toFixed(3),it.trim[1].toFixed(3),analysisStep(m).toFixed(4),m.lock&&it.track?trackOf(it).rev:0]); }
 const analysisReady=it=>!!(it.analysis&&it.analysis.key===analysisKey(it));
 const analysisNeeded=it=>{ const m=motionOf(it); return needsCam(m)&&!analysisReady(it); };
 
@@ -1084,12 +1135,13 @@ async function analyze(it,onp){
   const step=analysisStep(m), a0=it.trim[0], a1=it.trim[1], times=[];
   for(let t=a0;t<a1-1e-4;t+=step) times.push(t);
   const N=times.length, sc=Math.min(1,360/Math.min(it.w,it.h)), aw=2*Math.round(it.w*sc/2), ah=2*Math.round(it.h*sc/2), R=Math.round(clamp(14+step*180,16,64));
-  const Tx=new Float32Array(N), Ty=new Float32Array(N), Ta=new Float32Array(N), Ts=new Float32Array(N); let prev=null, pred=[0,0];
+  const Tx=new Float32Array(N), Ty=new Float32Array(N), Ta=new Float32Array(N), Ts=new Float32Array(N); let prev=null, pred=[0,0]; const PA=m.lock?trackA(it):null;
   for(let k=0;k<N;k++){
     if(cancelReq) throw new Error("cancelado");
-    await seekV(Math.min(times[k]+0.002,it.dur-0.01)); // apenas después del inicio del cuadro, para no caer en el anterior
+    await seekV(Math.min(times[k]+SEEK,it.dur-0.01)); // apenas después del inicio del cuadro, para no caer en el anterior
     const F=grayFrame(video,it.w,it.h,aw,ah);
-    if(prev){ const mo=frameMotion(prev,F,pred,R); pred=[mo.dx,mo.dy]; Tx[k]=Tx[k-1]+mo.dx; Ty[k]=Ty[k-1]+mo.dy; Ta[k]=Ta[k-1]+mo.da; Ts[k]=Ts[k-1]+mo.ds; }
+    if(prev){ if(PA){ const a=trackAt(PA,times[k-1]+SEEK,0), b=trackAt(PA,times[k]+SEEK,0); pred=[(b.x-a.x)*sc,(b.y-a.y)*sc]; } // el punto ya dice cuánto se movió la imagen
+      const mo=frameMotion(prev,F,pred,R); pred=[mo.dx,mo.dy]; Tx[k]=Tx[k-1]+mo.dx; Ty[k]=Ty[k-1]+mo.dy; Ta[k]=Ta[k-1]+mo.da; Ts[k]=Ts[k-1]+mo.ds; }
     prev=F; onp&&onp((k+1)/N,k+1,N);
   }
   it.analysis={key,times,step,sc,cam:{Tx,Ty,Ta,Ts},cache:{}};
@@ -1103,6 +1155,7 @@ function gauss(a,sig){
   return o;
 }
 function interp(A,arr,t){
+  t-=SEEK;
   const T=A.times, n=T.length; if(!n) return 0; if(t<=T[0]) return arr[0]; if(t>=T[n-1]) return arr[n-1];
   const f=(t-T[0])/A.step, i=Math.min(n-2,Math.floor(f)), u=f-i; return arr[i]+(arr[i+1]-arr[i])*u;
 }
@@ -1124,20 +1177,41 @@ function viewAt(it,srcT){
   const r=cropRect(it); let sw=r.sw, sh=r.sh, cx=r.sx+sw/2, cy=r.sy+sh/2, angle=0;
   if(it.kind==="vid"&&it.motion){
     const m=it.motion, cam=m.stab&&analysisReady(it)?it.analysis:null, A=m.lock?trackA(it):null;
-    if(cam||A){
-      const z=1+m.margin; sw/=z; sh/=z;
-      if(cam){ const c=camAt(cam,srcT,m.stabSmooth); cx+=c.tx; cy+=c.ty; angle=c.th; sw*=c.s; sh*=c.s; }
-      if(A){ const p=trackAt(A,srcT,m.lockSmooth); cx=p.x; cy=p.y; }
+    if(A){ // clavado: el punto va exacto al centro; el zoom es fijo en todo el video y lo que falte en los bordes se completa
+      const z=lockZoom(it,A,cam,sw,sh).z, p=trackAt(A,srcT,pathSmooth(m)), c=cam?camAt(cam,srcT,m.stabSmooth):{th:0,s:1};
+      return {cx:p.x,cy:p.y,sw:sw/z*c.s,sh:sh/z*c.s,angle:c.th,fill:m.lockFill,w:it.w,h:it.h};
+    }
+    if(cam){
+      const z=1+m.margin, c=camAt(cam,srcT,m.stabSmooth); cx+=c.tx; cy+=c.ty; angle=c.th; sw*=c.s/z; sh*=c.s/z;
       cx=sw<it.w?clamp(cx,sw/2,it.w-sw/2):it.w/2; cy=sh<it.h?clamp(cy,sh/2,it.h-sh/2):it.h/2;
     }
   }
   return {cx,cy,sw,sh,angle};
 }
+// zoom necesario para que, con el punto en el centro, el encuadre nunca se salga del original; se limita a lockMax
+function lockZoom(it,A,cam,sw,sh){
+  const m=it.motion, key=["lz",sw.toFixed(1),sh.toFixed(1),it.trim[0].toFixed(3),it.trim[1].toFixed(3),pathSmooth(m),cam?cam.key+m.stabSmooth:0].join("|");
+  if(A.lzKey!==key){ let need=1; const T=it.track, [a,b]=gridRange(it,T.step,T.n,T.off);
+    for(let k=a;k<=b;k++){ const t=T.off+k*T.step+SEEK, p=trackAt(A,t,pathSmooth(m)), c=cam?camAt(cam,t,m.stabSmooth):{th:0,s:1}, C=Math.abs(Math.cos(c.th)), S=Math.abs(Math.sin(c.th));
+      const ax=Math.max(1,Math.min(p.x,it.w-p.x)), ay=Math.max(1,Math.min(p.y,it.h-p.y)); need=Math.max(need,(sw*C+sh*S)*c.s/2/ax,(sw*S+sh*C)*c.s/2/ay); }
+    A.lzKey=key; A.lzNeed=need*1.002; }
+  return {need:A.lzNeed,z:Math.min(A.lzNeed,m.lockMax)};
+}
+const fc=document.createElement("canvas"), fcx=fc.getContext("2d");
 function drawView(x,src,W,H,v,alpha){
+  let spill=null;
+  if(v.fill){ const C=Math.abs(Math.cos(v.angle)), S=Math.abs(Math.sin(v.angle)), hx=(v.sw*C+v.sh*S)/2, hy=(v.sw*S+v.sh*C)/2; spill=[v.cx-hx<0,v.cx+hx>v.w,v.cy-hy<0,v.cy+hy>v.h]; if(!spill.includes(true)) spill=null; }
+  if(spill&&alpha!=null&&alpha<1){ // al mezclar cuadros, primero se arma completo y después se promedia
+    if(fc.width!==W||fc.height!==H){ fc.width=W; fc.height=H; } drawView(fcx,src,W,H,v); x.save(); x.globalAlpha=alpha; x.globalCompositeOperation="source-over"; x.drawImage(fc,0,0); x.restore(); return; }
   x.save(); x.globalCompositeOperation="source-over"; x.globalAlpha=alpha==null?1:alpha;
   if(alpha==null||alpha>=1){ x.fillStyle="#000"; x.fillRect(0,0,W,H); }
+  x.imageSmoothingEnabled=true; x.imageSmoothingQuality="high";
+  if(spill&&v.fill==="blur"){ const k=1.1*Math.max(W/v.w,H/v.h); x.filter=`blur(${Math.round(Math.min(W,H)*0.03)}px)`; x.drawImage(src,(W-v.w*k)/2,(H-v.h*k)/2,v.w*k,v.h*k); x.filter="none"; }
   const k=W/v.sw; x.setTransform(k,0,0,k,W/2,H/2); if(v.angle) x.rotate(-v.angle); x.translate(-v.cx,-v.cy);
-  x.imageSmoothingEnabled=true; x.imageSmoothingQuality="high"; x.drawImage(src,0,0); x.restore();
+  if(spill&&v.fill==="mirror") for(let j=-1;j<=1;j++) for(let i=-1;i<=1;i++){ // copias espejadas alrededor, un píxel metidas para que no se note la unión
+    if((!i&&!j)||(i<0&&!spill[0])||(i>0&&!spill[1])||(j<0&&!spill[2])||(j>0&&!spill[3])) continue;
+    x.save(); x.translate(i>0?2*v.w-1:i<0?1:0,j>0?2*v.h-1:j<0?1:0); x.scale(i?-1:1,j?-1:1); x.drawImage(src,0,0); x.restore(); }
+  x.drawImage(src,0,0); x.restore();
 }
 function toOut(v,W,H,p){ const k=W/v.sw, c=Math.cos(-v.angle), s=Math.sin(-v.angle), dx=p.x-v.cx, dy=p.y-v.cy;
   return {x:W/2+k*(c*dx-s*dy), y:H/2+k*(s*dx+c*dy)}; }
@@ -1328,31 +1402,40 @@ function drawBlobs(x,W,H,b,seed){
 /* ---------- seguimiento de punto: denso sobre el original, sin depender de la velocidad de salida ---------- */
 // it.track: una muestra cada `step` segundos de TODO el video (no del tramo), así recortar o cambiar la velocidad no lo invalida.
 // x,y en píxeles del original (NaN = sin punto), s = confianza 0–1, key = 1 si el punto lo puso la persona.
-const TR=16, gridT=(it,k,step)=>Math.min(k*step+0.002,it.dur-0.01), gridK=(t,step)=>Math.round((t-0.002)/step);
-function newTrack(it,step){ const n=Math.max(2,Math.floor((it.dur-0.02)/step)+1); return {step,n,x:new Float32Array(n).fill(NaN),y:new Float32Array(n).fill(NaN),s:new Float32Array(n),key:new Uint8Array(n),last:-1,rev:0}; }
+const TR=16, gridT=(it,k,step,off=0)=>Math.min(off+k*step+SEEK,it.dur-0.01), gridK=(t,step,off=0)=>Math.round((t-SEEK-off)/step);
+// La grilla cae siempre justo sobre los cuadros que se exportan (y los de la mezcla), para que el punto quede clavado sin interpolar.
+// trate 0 = solo esos cuadros; si no, se agregan intermedios hasta llegar a esa cantidad por segundo.
+function trackGrid(it){ const m=motionOf(it), o=m.speed/G.fps, b=m.blend+1, n=m.trate?b*Math.max(1,Math.ceil(o*m.trate/b-1e-6)):b, step=o/n, a=it.trim[0]; return {step,off:a-Math.floor(a/step+1e-6)*step}; }
+function newTrack(it,step,off){ const n=Math.max(2,Math.floor((it.dur-0.02-off)/step)+1); return {step,off,n,x:new Float32Array(n).fill(NaN),y:new Float32Array(n).fill(NaN),s:new Float32Array(n),key:new Uint8Array(n),last:-1,rev:0}; }
+let trackRev=0;
 function trackOf(it){
-  const step=1/motionOf(it).trate; let T=it.track; if(T&&Math.abs(T.step-step)<1e-6) return T;
-  const N=newTrack(it,step);
-  if(T){ // cambió la precisión: se remuestrea lo que ya estaba
-    for(let k=0;k<N.n;k++){ const f=k*step/T.step, a=Math.min(T.n-1,Math.floor(f+1e-4)), b=Math.min(T.n-1,a+1), u=clamp(f-a,0,1);
+  const {step,off}=trackGrid(it), same=T=>T&&Math.abs(T.step-step)<1e-7&&Math.abs(T.off-off)<1e-5; let T=it.track; if(same(T)) return T;
+  // cambió la velocidad, el recorte o la precisión: se remuestrea desde el último recorrido que se editó, así ir y volver no lo degrada
+  if(T&&T.from&&T.rev===T.rev0) T=T.from; if(same(T)) return it.track=T;
+  const N=newTrack(it,step,off);
+  if(T){
+    for(let k=0;k<N.n;k++){ const f=(off+k*step-T.off)/T.step; if(f<-0.01||f>T.n-0.99) continue; const a=Math.max(0,Math.floor(f+1e-3)), b=Math.min(T.n-1,a+1), u=clamp(f-a,0,1);
       if(u<0.01||isNaN(T.x[b])){ if(u<0.5){ N.x[k]=T.x[a]; N.y[k]=T.y[a]; N.s[k]=T.s[a]; } }
       else if(!isNaN(T.x[a])){ N.x[k]=T.x[a]+(T.x[b]-T.x[a])*u; N.y[k]=T.y[a]+(T.y[b]-T.y[a])*u; N.s[k]=Math.min(T.s[a],T.s[b]); } }
-    for(let k=0;k<T.n;k++) if(T.key[k]){ const j=Math.min(N.n-1,Math.round(k*T.step/step)); N.key[j]=1; N.x[j]=T.x[k]; N.y[j]=T.y[k]; N.s[j]=1; }
-    N.last=T.last<0?-1:Math.min(N.n-1,Math.round(T.last*T.step/step)); N.rev=T.rev+1; }
+    const mp=k=>clamp(Math.round((T.off+k*T.step-off)/step),0,N.n-1);
+    for(let k=0;k<T.n;k++) if(T.key[k]){ const j=mp(k); N.key[j]=1; N.s[j]=1; if(isNaN(N.x[j])){ N.x[j]=T.x[k]; N.y[j]=T.y[k]; } }
+    N.last=T.last<0?-1:mp(T.last); N.from=T; }
+  N.rev=N.rev0=(trackRev+=1e6);
   return it.track=N;
 }
 const hasTrack=it=>!!trackA(it);
 // recorrido listo para usar: los huecos se interpolan y las puntas quedan quietas. Misma forma que espera trackAt.
 function trackA(it){
-  const T=it.track; if(!T) return null; const gap=motionOf(it).tgap; if(T.A&&T.A.rev===T.rev&&T.A.gap===gap) return T.A.track?T.A:null;
+  if(!it.track) return null; const T=trackOf(it), gap=gapMode(motionOf(it)); if(T.A&&T.A.rev===T.rev&&T.A.gap===gap) return T.A.track?T.A:null;
   const n=T.n, x=Float32Array.from(T.x), y=Float32Array.from(T.y), times=new Float64Array(n); let last=-1;
   // velocidad (por muestra) con la que el punto entra o sale de un hueco, promediada en ~0,3 s
   const R3=Math.max(1,Math.round(0.3/T.step)), vel=(k,d)=>{ let j=k; while(Math.abs(j-k)<R3&&j+d>=0&&j+d<n&&!isNaN(T.x[j+d])) j+=d; return j===k?null:[(T.x[k]-T.x[j])/(k-j),(T.y[k]-T.y[j])/(k-j)]; };
-  for(let k=0;k<n;k++){ times[k]=k*T.step; if(isNaN(T.x[k])) continue;
+  for(let k=0;k<n;k++){ times[k]=T.off+k*T.step; if(isNaN(T.x[k])) continue;
     if(last>=0&&k-last>1){ const g=k-last, dx=T.x[k]-T.x[last], dy=T.y[k]-T.y[last]; let a=null, b=null;
       if(gap==="smooth"){ const lim=v=>{ if(!v) return [dx,dy]; const q=[v[0]*g,v[1]*g], h=Math.hypot(...q), mx=2*Math.hypot(dx,dy)+0.05*Math.min(it.w,it.h); return h>mx?[q[0]*mx/h,q[1]*mx/h]:q; }; a=lim(vel(last,-1)); b=lim(vel(k,1)); }
       else a=b=[dx,dy]; // Hermite con esas velocidades = línea recta
-      for(let j=last+1;j<k;j++){ const u=(j-last)/g, h1=u*u*(3-2*u), h2=u*(1-u)*(1-u), h3=u*u*(u-1);
+      if(gap==="hold") for(let j=last+1;j<k;j++){ x[j]=T.x[last]; y[j]=T.y[last]; }
+      else for(let j=last+1;j<k;j++){ const u=(j-last)/g, h1=u*u*(3-2*u), h2=u*(1-u)*(1-u), h3=u*u*(u-1);
         x[j]=T.x[last]+dx*h1+a[0]*h2+b[0]*h3; y[j]=T.y[last]+dy*h1+a[1]*h2+b[1]*h3; } }
     else if(last<0) for(let j=0;j<k;j++){ x[j]=T.x[k]; y[j]=T.y[k]; }
     last=k; }
@@ -1360,8 +1443,8 @@ function trackA(it){
   T.A={rev:T.rev,gap,first:T.x.findIndex(v=>!isNaN(v)),last,times,step:T.step,sc:1,track:last>=0?{x,y}:null,cache:{}};
   return last>=0?T.A:null;
 }
-function gridRange(it,step,n){ const a=Math.max(0,Math.ceil(it.trim[0]/step-1e-3)), b=Math.min(n-1,Math.floor((it.trim[1]-1e-3)/step)); return [a,Math.max(a,b)]; }
-function trackCover(it){ const T=it.track; if(!T) return 0; const [a,b]=gridRange(it,T.step,T.n); let c=0; for(let k=a;k<=b;k++) if(!isNaN(T.x[k])) c++; return c/(b-a+1); }
+function gridRange(it,step,n,off=0){ const a=Math.max(0,Math.ceil((it.trim[0]-off)/step-1e-3)), b=Math.min(n-1,Math.floor((it.trim[1]-1e-3-off)/step)); return [a,Math.max(a,b)]; }
+function trackCover(it){ if(!it.track) return 0; const T=trackOf(it), [a,b]=gridRange(it,T.step,T.n,T.off); let c=0; for(let k=a;k<=b;k++) if(!isNaN(T.x[k])) c++; return c/(b-a+1); }
 
 // ventana cuadrada de (2r+1)² píxeles a color centrada en (cx,cy) del original, a escala sc
 const wc=document.createElement("canvas"), wcx=wc.getContext("2d",{willReadFrequently:true});
@@ -1393,30 +1476,33 @@ function peak(T,W,x0,y0,rad){
   return {s:best, x:bx+(l>-2&&r>-2&&dX<0?clamp(0.5*(l-r)/dX,-0.5,0.5):0), y:by+(u>-2&&d>-2&&dY<0?clamp(0.5*(u-d)/dY,-0.5,0.5):0)};
 }
 // busca dentro del área: primero grueso en toda la ventana, después fino. A = plantilla que se adapta, K = ancla (el punto puesto a mano), que evita la deriva
-function seekPoint(src,it,S,px,py,sc,ratio){
-  const rc=TR>>1, R=Math.ceil((rc+0.5)*ratio), W=grabWin(src,it,px,py,sc/2,R), lim=R-rc; let best=-2,bx=0,by=0;
-  for(let y=-lim;y<=lim;y++) for(let x=-lim;x<=lim;x++){ const s=nccC(S.A.c,W,x,y)-0.08*(x*x+y*y)/(lim*lim+1); if(s>best){ best=s; bx=x; by=y; } }
+function seekPoint(src,it,S,px,py,sc0,ratio,scales){
+  const rc=TR>>1, R=Math.ceil((rc+0.5)*ratio), lim=R-rc; let best=-2,bx=0,by=0,sc=sc0;
+  for(const q of scales){ const W=grabWin(src,it,px,py,sc0*q/2,R); // con saltos grandes el objeto también cambia de tamaño
+    for(let y=-lim;y<=lim;y++) for(let x=-lim;x<=lim;x++){ const s=nccC(S.A.c,W,x,y)-0.08*(x*x+y*y)/(lim*lim+1); if(s>best){ best=s; bx=x; by=y; sc=sc0*q; } } }
   const cx=px+bx*2/sc, cy=py+by*2/sc, F=grabWin(src,it,cx,cy,sc,TR+6), a=peak(S.A.f,F,0,0,4);
   const k=peak(S.K.f,F,clamp(Math.round(a.x),-4,4),clamp(Math.round(a.y),-4,4),2), q=k.s>0.8?k:a;
   return {x:cx+q.x/sc,y:cy+q.y/sc,score:Math.max(a.s,k.s),anchor:k.s};
 }
+// entre muestras separadas el punto puede saltar más: el área crece sola (y así se dibuja)
+const searchGain=it=>{ const s=trackOf(it).step; return s>0.1?1+Math.min(1.5,s*2.5):1; }, effSearch=it=>Math.min(12,motionOf(it).tsearch*searchGain(it));
 // sigue el punto desde k hacia dir (+1/-1) hasta otro punto puesto a mano, el final del tramo, que se pierda o que lo paren
 async function trackRun(it,k0,dir,onFrame,stopped){
-  const T=trackOf(it), m=motionOf(it), [ka,kb]=gridRange(it,T.step,T.n), box=m.tbox*Math.min(it.w,it.h), sc=(2*TR+1)/box;
+  const T=trackOf(it), m=motionOf(it), [ka,kb]=gridRange(it,T.step,T.n,T.off), far=T.step>0.15, ratio=effSearch(it), scales=far?[1,0.92,1.09]:[1], box=m.tbox*Math.min(it.w,it.h), sc=(2*TR+1)/box;
   let end=dir>0?kb:ka; for(let k=k0+dir;dir>0?k<=kb:k>=ka;k+=dir) if(T.key[k]){ end=k-dir; break; }
   // nada se borra por adelantado: cada muestra se reemplaza recién cuando se la encuentra
   const go=m.tlost==="go"; let gaps=0;
-  await seekV(gridT(it,k0,T.step));
+  await seekV(gridT(it,k0,T.step,T.off));
   let pos=[T.x[k0],T.y[k0]], vel=[0,0], lost=0, firstLost=k0; const t0=tplAt(video,it,pos[0],pos[1],sc), S={A:t0,K:t0}; S.A={f:{...t0.f,p:t0.f.p.slice()},c:{...t0.c,p:t0.c.p.slice()}};
   const flat=t0.f.sd<0.03;
   for(let k=k0+dir;dir>0?k<=end:k>=end;k+=dir){
     if(stopped()) return {why:"stop",k:k-dir,flat};
-    await seekV(gridT(it,k,T.step));
-    const pr=[pos[0]+vel[0],pos[1]+vel[1]], f=seekPoint(video,it,S,pr[0],pr[1],sc,Math.min(10,m.tsearch*(1+0.15*lost)));
+    await seekV(gridT(it,k,T.step,T.off));
+    const pr=[pos[0]+vel[0],pos[1]+vel[1]], f=seekPoint(video,it,S,pr[0],pr[1],sc,Math.min(Math.max(10,ratio),ratio*(1+0.15*lost)),scales);
     const need=lost>3?Math.max(m.tmin+0.1,0.72):m.tmin; // para reengancharse después de perderlo hay que estar más seguro
     if(f.score>=need&&f.x>=0&&f.y>=0&&f.x<=it.w&&f.y<=it.h){
       if(lost){ gaps++; for(let j=firstLost;j!==k;j+=dir){ T.x[j]=T.y[j]=NaN; T.s[j]=0; } } // perdido y reencontrado: el hueco se interpola
-      vel=lost?[0,0]:[(f.x-pos[0])*0.6+vel[0]*0.4,(f.y-pos[1])*0.6+vel[1]*0.4]; pos=[f.x,f.y]; lost=0;
+      vel=lost||far?[0,0]:[(f.x-pos[0])*0.6+vel[0]*0.4,(f.y-pos[1])*0.6+vel[1]*0.4]; pos=[f.x,f.y]; lost=0;
       T.x[k]=f.x; T.y[k]=f.y; T.s[k]=f.score;
       const N=tplAt(video,it,f.x,f.y,sc);
       if(f.score>Math.max(0.7,m.tmin)) for(const l of ["f","c"]){ const a=S.A[l].p, b=N[l].p; let q=0; for(let i=0;i<a.length;i++){ a[i]=a[i]*0.8+b[i]*0.2; q+=a[i]*a[i]; } q=Math.sqrt(q)||1; for(let i=0;i<a.length;i++) a[i]/=q; }
@@ -1438,19 +1524,21 @@ const SUBCOL=["#ffb547","#4fd1c5","#ff6fae","#9ad94f","#8fa8ff","#ff7a4d","#e6e0
 const dc=document.createElement("canvas"), dcx=dc.getContext("2d");
 function objsOf(it){
   const m=motionOf(it), c=L.clones, step=clamp(m.speed/G.fps,0.1,0.2), lock=m.lock&&hasTrack(it);
-  const key=JSON.stringify([G.fmt,it.crop,c.conf,c.res,step,lock?[m.margin,m.lockSmooth,m.tgap,it.track.rev]:0]);
+  const key=JSON.stringify([G.fmt,it.crop,c.conf,c.res,step,lock?[m.lockMax,m.lockFill,pathSmooth(m),gapMode(m),it.trim,it.track.rev]:0]);
   const o=it.objs||(it.objs={subs:[],nid:0,fr:new Map(),rev:0});
   if(o.key!==key){ o.key=key; o.step=step; o.fr=new Map(); o.rev++; }
   o.n=Math.max(2,Math.floor((it.dur-0.02)/step)+1); return o;
 }
 const boxIoU=(a,b)=>{ const i=Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1])); return i/((a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-i+1e-9); };
 function srcBox(v,W,H,d){ const p=[[d.x1,d.y1],[d.x2,d.y1],[d.x1,d.y2],[d.x2,d.y2]].map(([x,y])=>toSrc(v,W,H,{x,y})), X=p.map(q=>q.x), Y=p.map(q=>q.y); return [Math.min(...X),Math.min(...Y),Math.max(...X),Math.max(...Y)]; }
+// cajas en el original; se descarta lo detectado en el relleno de los bordes (reflejos)
+function realDets(it,R,v,W,H){ R.dets=R.dets.filter(d=>{ const b=d.b=srcBox(v,W,H,d), x=(b[0]+b[2])/2, y=(b[1]+b[3])/2; return x>=0&&y>=0&&x<=it.w&&y<=it.h; }); }
 function linkSub(o,sub){
   const m=new Map(), kp=gridK(sub.t,o.step);
   for(const dir of [1,-1]){
     let b=sub.b, sig=sub.sig.slice(), v=[0,0], lost=0;
     for(let k=kp;;k+=dir){
-      const t=k*o.step+0.002, ds=o.fr.get(k); if(!ds||t<sub.from||t>sub.to) break;
+      const t=k*o.step+SEEK, ds=o.fr.get(k); if(!ds||t<sub.from||t>sub.to) break;
       const w=b[2]-b[0], h=b[3]-b[1], pb=[b[0]+v[0],b[1]+v[1],b[2]+v[0],b[3]+v[1]], px=(pb[0]+pb[2])/2, py=(pb[1]+pb[3])/2, gate=Math.hypot(w,h)*(0.6+0.3*lost);
       let best=null, bs=0.4+Math.min(0.15,lost*0.03);
       for(const d of ds){ const q=d.b, prox=1-Math.hypot((q[0]+q[2])/2-px,(q[1]+q[3])/2-py)/gate; if(prox<0) continue;
@@ -1468,7 +1556,7 @@ function linksOf(o){ if(o.lrev!==o.rev){ o.lrev=o.rev; o.links=new Map(o.subs.ma
 // dónde se espera cada elegido en el tiempo t del original
 function subBox(o,s,t){
   if(t<s.from-0.01||t>s.to+0.01) return null;
-  const m=linksOf(o).get(s.id), f=(t-0.002)/o.step, k=Math.floor(f+1e-3), a=m.get(k), b=m.get(k+1), u=clamp(f-k,0,1);
+  const m=linksOf(o).get(s.id), f=(t-SEEK)/o.step, k=Math.floor(f+1e-3), a=m.get(k), b=m.get(k+1), u=clamp(f-k,0,1);
   if(a&&b) return a.map((x,i)=>x+(b[i]-x)*u); if(a||b) return a||b;
   return Math.abs(t-s.t)<o.step*0.6?s.b:null;
 }
@@ -1488,7 +1576,7 @@ function chooseDets(it,dets,t){
 async function detectHere(it,t){
   const v=viewAt(it,t), k=640/Math.max(v.sw,v.sh), W=Math.round(v.sw*k), H=Math.round(v.sh*k); if(dc.width!==W||dc.height!==H){ dc.width=W; dc.height=H; }
   drawView(dcx,video,W,H,v);
-  const R=await segRun(dc,W,H); for(const d of R.dets){ d.b=srcBox(v,W,H,d); d.mask=detMask(R,d); d.sig=maskSig(R,d); }
+  const R=await segRun(dc,W,H); realDets(it,R,v,W,H); for(const d of R.dets){ d.mask=detMask(R,d); d.sig=maskSig(R,d); }
   R.W=W; R.H=H; R.px=null; return R;
 }
 const slim=R=>R.dets.map(d=>({x1:d.x1,y1:d.y1,x2:d.x2,y2:d.y2,cls:d.cls,score:d.score,b:d.b,sig:d.sig}));
@@ -1503,13 +1591,14 @@ async function scanObjs(it,onFrame,stopped){
 /* ---------- editor (punto y objetos): imagen con overlays, línea de tiempo, cortar / corregir / seguir ---------- */
 const ed={key:-1,k:0,zoom:1,undo:[],run:false,stop:false,drag:null,cur:null,active:null,msg:"",want:null,seeking:false,det:false,again:false,live:null};
 const edStep=it=>editMode==="track"?trackOf(it).step:objsOf(it).step;
-const edRange=it=>editMode==="track"?gridRange(it,trackOf(it).step,trackOf(it).n):gridRange(it,objsOf(it).step,objsOf(it).n);
+const edOff=it=>editMode==="track"?trackOf(it).off:0, edT=(it,k)=>gridT(it,k,edStep(it),edOff(it)), edK=(it,t)=>gridK(t,edStep(it),edOff(it));
+const edRange=it=>editMode==="track"?gridRange(it,trackOf(it).step,trackOf(it).n,trackOf(it).off):gridRange(it,objsOf(it).step,objsOf(it).n);
 function openEdit(mode){
   if(cur<0||items[cur].kind!=="vid"){ toast("Primero abrí un video."); return; }
   const it=items[cur]; video.pause(); picking=false; editMode=mode;
   Object.assign(ed,{key:-1,zoom:1,undo:[],run:false,stop:false,drag:null,cur:null,active:null,msg:"",want:null,live:null});
   document.body.classList.add("editing"); $("panel-edit").scrollTop=0; history.pushState({ed:1},"");
-  syncUI(); edGo(gridK(video.currentTime,edStep(it)));
+  syncUI(); edGo(edK(it,video.currentTime));
 }
 async function closeEdit(){
   if(!editMode) return; ed.stop=true; while(ed.run) await new Promise(r=>setTimeout(r,30));
@@ -1520,7 +1609,7 @@ window.addEventListener("popstate",closeEdit); // el botón Atrás del teléfono
 async function edGo(k){
   const it=items[cur], [a,b]=edRange(it); ed.k=ed.want=clamp(k,a,b); dirty=true; edSync();
   if(ed.seeking) return; ed.seeking=true;
-  while(ed.want!=null&&editMode){ const w=ed.want; ed.want=null; await seekV(gridT(it,w,edStep(it))); dirty=true; }
+  while(ed.want!=null&&editMode){ const w=ed.want; ed.want=null; await seekV(edT(it,w)); dirty=true; }
   ed.seeking=false; if(editMode==="objs") edDetect();
 }
 async function edDetect(){
@@ -1537,7 +1626,7 @@ async function edDetect(){
   ed.det=false;
 }
 function edUndoPush(){ const it=items[cur];
-  if(editMode==="track"){ const T=trackOf(it), c={...T,x:T.x.slice(),y:T.y.slice(),s:T.s.slice(),key:T.key.slice(),A:null}; ed.undo.push(()=>{ c.rev=it.track.rev+1; it.track=c; motionOf(it).trate=Math.round(1/c.step); }); }
+  if(editMode==="track"){ const T=trackOf(it), c={...T,x:T.x.slice(),y:T.y.slice(),s:T.s.slice(),key:T.key.slice(),A:null,from:null}, tr=motionOf(it).trate; ed.undo.push(()=>{ c.rev=c.rev0=(trackRev+=1e6); it.track=c; motionOf(it).trate=tr; }); }
   else { const o=objsOf(it), s=o.subs.map(x=>({...x})), g=L.clones.target; ed.undo.push(()=>{ o.subs=s; o.rev++; L.clones.target=g; }); }
   if(ed.undo.length>20) ed.undo.shift(); }
 $("edUndo").addEventListener("click",()=>{ const f=ed.undo.pop(); if(f&&!ed.run){ f(); ed.msg=""; ed.active=null; persist(); dirty=true; syncUI(); } });
@@ -1545,12 +1634,12 @@ $("edUndo").addEventListener("click",()=>{ const f=ed.undo.pop(); if(f&&!ed.run)
 // encuadre del editor: en el punto se ve el cuadro original entero (o ampliado alrededor del punto); en objetos, el encuadre de salida
 function edView(it){
   if(ed.drag&&ed.drag.V) return ed.drag.V;
-  if(editMode==="objs") return viewAt(it,gridT(it,ed.k,edStep(it)));
+  if(editMode==="objs") return viewAt(it,edT(it,ed.k));
   const sw=it.w/ed.zoom, sh=it.h/ed.zoom, p=ed.live||edPoint(it); return {cx:clamp(p.x,sw/2,it.w-sw/2),cy:clamp(p.y,sh/2,it.h-sh/2),sw,sh,angle:0};
 }
 function edPoint(it){ const T=trackOf(it), k=ed.k; if(!isNaN(T.x[k])) return {x:T.x[k],y:T.y[k],ok:true,s:T.s[k],key:!!T.key[k]};
   const A=trackA(it); if(A) return {x:A.track.x[k],y:A.track.y[k],ok:false,mid:k>A.first&&k<A.last}; return {x:it.w/2,y:it.h/2,ok:false,none:true}; }
-function edGeom(it,V,W,H){ const m=motionOf(it), p=ed.live||edPoint(it), o=toOut(V,W,H,p), b=m.tbox*Math.min(it.w,it.h)/2*W/V.sw, s=b*m.tsearch, q=edPx();
+function edGeom(it,V,W,H){ const m=motionOf(it), p=ed.live||edPoint(it), o=toOut(V,W,H,p), b=m.tbox*Math.min(it.w,it.h)/2*W/V.sw, s=b*effSearch(it), q=edPx();
   const h=r=>({x:clamp(o.x+r,12*q,W-12*q),y:clamp(o.y+r,12*q,H-12*q)}); return {p,o,b,s,hb:h(b),hs:h(s)}; }
 function edPx(){ const r=view.getBoundingClientRect(); return 1/Math.max(0.01,Math.min(r.width/view.width,r.height/view.height)); } // px del lienzo por px de pantalla
 function drawEdit(it){
@@ -1566,7 +1655,7 @@ function drawEdTrack(x,it,V,W,H,q){
   // oscurecer lo que queda fuera del área de búsqueda
   x.fillStyle="rgba(7,8,10,.42)"; x.beginPath(); x.rect(0,0,W,H); x.rect(o.x-s,o.y-s,2*s,2*s); x.fill("evenodd");
   // recorrido alrededor de este momento
-  const n=Math.round(2/T.step), PA=trackA(it); for(let k=Math.max(0,ed.k-n);k<=Math.min(T.n-1,ed.k+n);k++){
+  const n=Math.max(6,Math.round(2/T.step)), PA=trackA(it); for(let k=Math.max(0,ed.k-n);k<=Math.min(T.n-1,ed.k+n);k++){
     if(isNaN(T.x[k])){ if(PA&&k>PA.first&&k<PA.last){ const a=toOut(V,W,H,{x:PA.track.x[k],y:PA.track.y[k]}); x.globalAlpha=0.9-0.7*Math.abs(k-ed.k)/n; x.fillStyle="#c78bff"; x.fillRect(a.x-1.5*q,a.y-1.5*q,3*q,3*q); } continue; }
     const a=toOut(V,W,H,{x:T.x[k],y:T.y[k]});
     x.globalAlpha=0.9-0.7*Math.abs(k-ed.k)/n; x.fillStyle=T.key[k]?"#ece8dd":ampel(T.s[k],m); const r=(T.key[k]?3.2:1.5)*q; x.fillRect(a.x-r,a.y-r,2*r,2*r); } x.globalAlpha=1;
@@ -1584,7 +1673,7 @@ function drawEdTrack(x,it,V,W,H,q){
 const subCol=s=>SUBCOL[s.id%SUBCOL.length];
 function edDets(it){ const o=objsOf(it), c=ed.cur&&ed.cur.k===ed.k&&ed.cur.key===o.key&&video.paused&&!ed.run?ed.cur.R:null; return {R:c,dets:c?c.dets:(o.fr.get(ed.k)||[])}; }
 function drawEdObjs(x,it,V,W,H,q){
-  const {R,dets}=edDets(it), t=gridT(it,ed.k,edStep(it)), sel=chooseDets(it,dets,t);
+  const {R,dets}=edDets(it), t=edT(it,ed.k), sel=chooseDets(it,dets,t);
   x.fillStyle="rgba(7,8,10,.38)"; x.fillRect(0,0,W,H);
   const geo=d=>{ const a=toOut(V,W,H,{x:d.b[0],y:d.b[1]}), b=toOut(V,W,H,{x:d.b[2],y:d.b[3]}); return [a.x,a.y,b.x-a.x,b.y-a.y]; };
   for(const d of dets){ const on=sel.includes(d), col=on?(d.sub?subCol(d.sub):"#ffb547"):"#ece8dd";
@@ -1603,7 +1692,7 @@ function maskCanvas(R,d,col){
 const tl=$("tl"), tlx=tl.getContext("2d");
 function edBad(it,k){
   if(editMode==="track"){ const T=trackOf(it); return isNaN(T.x[k])||T.s[k]<motionOf(it).tmin+0.08; }
-  const o=objsOf(it), ds=o.fr.get(k); if(!ds) return false; const t=k*o.step+0.002;
+  const o=objsOf(it), ds=o.fr.get(k); if(!ds) return false; const t=k*o.step+SEEK;
   if(L.clones.target==="pick") return o.subs.length?o.subs.every(s=>!linksOf(o).get(s.id).has(k)):false;
   return !chooseDets(it,ds,t).length;
 }
@@ -1632,7 +1721,7 @@ tl.addEventListener("pointermove",e=>{ if(tlDown) tlAt(e); });
 /* gestos sobre la imagen */
 function edXY(e){ const r=view.getBoundingClientRect(), q=edPx(); return {x:(e.clientX-r.left-(r.width-view.width/q)/2)*q,y:(e.clientY-r.top-(r.height-view.height/q)/2)*q}; }
 function edDown(e){
-  if(ed.run||ed.drag) return; const it=items[cur]; if(!video.paused){ video.pause(); edGo(gridK(video.currentTime,edStep(it))); return; }
+  if(ed.run||ed.drag) return; const it=items[cur]; if(!video.paused){ video.pause(); edGo(edK(it,video.currentTime)); return; }
   const o=edXY(e), V=edView(it), W=view.width, H=view.height, q=edPx(); if(o.x<-20*q||o.y<-20*q||o.x>W+20*q||o.y>H+20*q) return;
   $("stage").setPointerCapture(e.pointerId);
   if(editMode==="objs"){ ed.drag={mode:"tap",o,V}; return; }
@@ -1646,7 +1735,7 @@ function edMove(e){
   const d=ed.drag; if(!d) return; const it=items[cur], m=motionOf(it), o=edXY(e);
   if(d.mode==="tap") return; if(d.mode!=="pt"&&!d.moved){ if(Math.hypot(o.x-d.o.x,o.y-d.o.y)<6*edPx()) return; d.moved=true; } d.o=o; if(d.mode==="pt"){ edPut(it,o); return; }
   const r=Math.max(o.x-d.c.x,o.y-d.c.y,2)*d.V.sw/view.width*2/Math.min(it.w,it.h);
-  if(d.mode==="box") m.tbox=clamp(r,0.03,0.4); else m.tsearch=clamp(r/m.tbox,1.5,8); dirty=true;
+  if(d.mode==="box") m.tbox=clamp(r,0.03,0.4); else m.tsearch=clamp(r/m.tbox/searchGain(it),1.5,8); dirty=true;
 }
 function edUp(e,ok){
   const d=ed.drag; if(!d) return;
@@ -1680,7 +1769,7 @@ $("edKeyX").addEventListener("click",()=>{ const it=items[cur], T=trackOf(it), k
 /* botones del editor */
 $("edPrev").addEventListener("click",()=>{ if(!ed.run){ video.pause(); edGo(ed.k-1); } });
 $("edNext").addEventListener("click",()=>{ if(!ed.run){ video.pause(); edGo(ed.k+1); } });
-$("edPlay").addEventListener("click",()=>{ if(ed.run) return; const it=items[cur]; if(video.paused){ const [,b]=edRange(it); if(ed.k>=b) video.currentTime=it.trim[0]; video.play().catch(()=>{}); } else { video.pause(); edGo(gridK(video.currentTime,edStep(it))); } edSync(); });
+$("edPlay").addEventListener("click",()=>{ if(ed.run) return; const it=items[cur]; if(video.paused){ const [,b]=edRange(it); if(ed.k>=b) video.currentTime=it.trim[0]; video.play().catch(()=>{}); } else { video.pause(); edGo(edK(it,video.currentTime)); } edSync(); });
 $("edBadBtn").addEventListener("click",()=>{ if(ed.run) return; const it=items[cur], [a,b]=edRange(it); video.pause();
   for(let i=1;i<=b-a+1;i++){ const k=a+(ed.k-a+i)%(b-a+1); if(edBad(it,k)&&(k===a||!edBad(it,k-1))){ ed.msg=""; edGo(k); return; } } toast("No hay tramos dudosos.",1800); });
 async function edTrack(dir){
@@ -1689,14 +1778,14 @@ async function edTrack(dir){
   if(from<0||isNaN(T.x[from])){ toast(motionOf(it).tfrom==="cursor"?"En el cursor no hay punto: tocá la imagen para ponerlo.":motionOf(it).tfrom==="sel"&&T.key.includes(1)?"Elegí un keyframe: tocá un rombo en la línea de tiempo.":"Todavía no hay keyframes: tocá la imagen para poner el punto."); return; }
   ed.want=null; while(ed.seeking) await new Promise(r=>setTimeout(r,20));
   edUndoPush(); ed.run=true; ed.stop=false; ed.msg=""; wake(); edSync(); let r=null;
-  try{ ed.k=from; r=await trackRun(it,from,dir,(k,f,pr,lost)=>{ ed.k=k; ed.live=lost?{x:pr[0],y:pr[1],s:f.score}:null; drawEdit(it); $("edTime").textContent=fmtS(k*T.step); },()=>ed.stop); }
+  try{ ed.k=from; r=await trackRun(it,from,dir,(k,f,pr,lost)=>{ ed.k=k; ed.live=lost?{x:pr[0],y:pr[1],s:f.score}:null; drawEdit(it); $("edTime").textContent=fmtS(T.off+k*T.step); },()=>ed.stop); }
   catch(e){ console.error(e); toast("No se pudo seguir: "+(e.message||e),5000); }
   ed.run=false; ed.live=null; if(!r||!editMode) { syncUI(); return; }
   const low=r.flat?" El punto tiene poco contraste: probá con un borde o una esquina.":"";
   const gp=r.gaps?" Se perdió "+r.gaps+(r.gaps===1?" vez":" veces")+" y se interpoló.":"";
-  ed.msg=r.why==="lost"?"Se perdió en "+fmtS(r.k*T.step)+". Tocá la imagen donde está ahora y volvé a Trackear; si está tapado, avanzá hasta que reaparezca: el hueco se completa solo."+low
+  ed.msg=r.why==="lost"?"Se perdió en "+fmtS(T.off+r.k*T.step)+". Tocá la imagen donde está ahora y volvé a Trackear; si está tapado, avanzá hasta que reaparezca: el hueco se completa solo."+low
     :r.why==="key"?"Llegó hasta el keyframe que ya estaba."+gp:r.why==="end"?(dir>0?"Llegó al final del tramo.":"Llegó al principio del tramo.")+gp
-    :r.why==="tail"?"Desde "+fmtS(r.k*T.step)+" no lo volvió a encontrar."+gp+(isNaN(T.x[r.k])?" Poné un keyframe más "+(dir>0?"adelante":"atrás")+" y el hueco se interpola.":" Ahí quedó el trackeo que ya tenías.")+low:"Detenido. Si se corrió, volvé atrás, corregí el punto y seguí.";
+    :r.why==="tail"?"Desde "+fmtS(T.off+r.k*T.step)+" no lo volvió a encontrar."+gp+(isNaN(T.x[r.k])?" Poné un keyframe más "+(dir>0?"adelante":"atrás")+" y el hueco se interpola.":" Ahí quedó el trackeo que ya tenías.")+low:"Detenido. Si se corrió, volvé atrás, corregí el punto y seguí.";
   await edGo(r.k); syncUI();
 }
 $("edFwd").addEventListener("click",()=>edTrack(1)); $("edBack").addEventListener("click",()=>edTrack(-1));
@@ -1704,10 +1793,10 @@ $("edStop").addEventListener("click",()=>{ ed.stop=true; });
 function edCut(dir){
   const it=items[cur]; if(ed.run) return;
   if(editMode==="track"){ const T=trackOf(it); edUndoPush(); for(let k=ed.k;dir>0?k<T.n:k>=0;k+=dir){ T.x[k]=T.y[k]=NaN; T.s[k]=0; T.key[k]=0; } T.rev++; ed.msg=dir>0?"Borrado desde acá en adelante. Poné el punto y seguí.":"Borrado desde el principio hasta acá."; }
-  else { const o=objsOf(it), s=o.subs.find(q=>q.id===ed.active); if(!s){ toast("Primero tocá uno de los elegidos."); return; } edUndoPush(); const t=ed.k*o.step+0.002;
+  else { const o=objsOf(it), s=o.subs.find(q=>q.id===ed.active); if(!s){ toast("Primero tocá uno de los elegidos."); return; } edUndoPush(); const t=ed.k*o.step+SEEK;
     if(dir>0) s.to=t-o.step/2; else s.from=t+o.step/2; if(s.to<=s.from||s.t>s.to||s.t<s.from){ // el cuadro donde se tocó quedó del lado cortado: se reubica en lo que queda
-      const ks=[...linksOf(o).get(s.id).entries()].filter(([k])=>k*o.step+0.002>=s.from&&k*o.step+0.002<=s.to).sort((a,b)=>dir>0?b[0]-a[0]:a[0]-b[0])[0];
-      if(ks){ s.t=ks[0]*o.step+0.002; s.b=ks[1]; } else o.subs=o.subs.filter(q=>q!==s); }
+      const ks=[...linksOf(o).get(s.id).entries()].filter(([k])=>k*o.step+SEEK>=s.from&&k*o.step+SEEK<=s.to).sort((a,b)=>dir>0?b[0]-a[0]:a[0]-b[0])[0];
+      if(ks){ s.t=ks[0]*o.step+SEEK; s.b=ks[1]; } else o.subs=o.subs.filter(q=>q!==s); }
     o.rev++; ed.active=null; ed.msg="Cortado. Si el objeto correcto está en la imagen, tocalo para sumarlo."; }
   dirty=true; syncUI();
 }
@@ -1718,13 +1807,13 @@ $("edScan").addEventListener("click",async()=>{
   const it=items[cur]; if(ed.run) return; video.pause(); while(ed.det||ed.seeking) await new Promise(r=>setTimeout(r,30));
   if(!seg||editMode!=="objs") return; if(!scanLeft(it)){ toast("Ya está todo detectado: recorré la línea de tiempo para revisarlo."); return; }
   const back=ed.k; ed.run=true; ed.stop=false; wake(); edSync(); let ok=false;
-  try{ ok=await scanObjs(it,(k,f,i,n)=>{ ed.k=k; drawEdit(it); ed.msg="Detectando "+i+" de "+n+"…"; $("edNote").textContent=ed.msg; $("edTime").textContent=fmtS(k*edStep(it)); },()=>ed.stop); }
+  try{ ok=await scanObjs(it,(k,f,i,n)=>{ ed.k=k; drawEdit(it); ed.msg="Detectando "+i+" de "+n+"…"; $("edNote").textContent=ed.msg; $("edTime").textContent=fmtS(edT(it,k)); },()=>ed.stop); }
   catch(e){ console.error(e); toast("No se pudo detectar: "+(e.message||e),5000); }
   ed.run=false; ed.msg=ok?"Listo. Recorré la línea de tiempo: lo pintado es lo que se va a clonar.":"Detenido: lo que ya se detectó queda guardado."; if(editMode){ await edGo(back); syncUI(); }
 });
 function edSync(){
   if(!editMode||cur<0) return; const it=items[cur], tr=editMode==="track", run=ed.run;
-  $("edTitle").textContent=tr?"Punto":"Qué se clona"; $("edTrackBox").hidden=!tr; $("edObjsBox").hidden=tr; $("edTime").textContent=fmtS(ed.k*edStep(it)); $("edPlay").textContent=video.paused?"▶":"❚❚";
+  $("edTitle").textContent=tr?"Punto":"Qué se clona"; $("edTrackBox").hidden=!tr; $("edObjsBox").hidden=tr; $("edTime").textContent=fmtS(edT(it,ed.k)); $("edPlay").textContent=video.paused?"▶":"❚❚";
   $("edUndo").disabled=run||!ed.undo.length; $("edStop").hidden=!run; $("edFwd").hidden=$("edBack").hidden=run||!tr; $("edScan").hidden=run||tr||!scanLeft(it); $("edZoom").hidden=$("edKeyP").hidden=$("edKeyN").hidden=!tr||run; $("edFromRow").hidden=!tr; $("edKeyX").hidden=!tr||run||!trackOf(it).key[ed.k]; $("edZoom").textContent="Zoom "+ed.zoom+"×";
   const act=!tr&&ed.active!=null; $("edCutB").hidden=$("edCutF").hidden=run||(!tr&&!act); $("edDrop").hidden=run||!act;
   let s=ed.msg||(run&&tr?"Siguiendo… Si ves que se corre, tocá Detener, corregí y seguí.":"");
@@ -1737,7 +1826,7 @@ function edSync(){
 }
 function editLoop(it){
   if(ed.run) return; if(!video.paused||video.seeking) dirty=true;
-  if(!video.paused){ if(video.currentTime>=it.trim[1]-0.02) video.currentTime=it.trim[0]; const [a,b]=edRange(it), k=clamp(gridK(video.currentTime,edStep(it)),a,b); if(k!==ed.k){ ed.k=k; $("edTime").textContent=fmtS(video.currentTime); } }
+  if(!video.paused){ if(video.currentTime>=it.trim[1]-0.02) video.currentTime=it.trim[0]; const [a,b]=edRange(it), k=clamp(edK(it,video.currentTime),a,b); if(k!==ed.k){ ed.k=k; $("edTime").textContent=fmtS(video.currentTime); } }
   if(video.playbackRate!==1) video.playbackRate=1;
   if(!dirty||video.readyState<2) return; dirty=false;
   if(editMode==="objs"&&video.paused&&!ed.det&&!ed.seeking&&ed.cur&&ed.cur.key!==objsOf(it).key) edDetect(); // cambió la confianza o la resolución
@@ -1770,39 +1859,39 @@ async function runAnalysis(it){
   await seekV(back); busyExport=false; dirty=true; syncUI(); $("prog").hidden=true;
 }
 $("analyzeBtn").addEventListener("click",()=>{ if(cur<0) return; if(!motionOf(items[cur]).stab) toast("Se usa para Estabilizar: activalo primero."); else runAnalysis(items[cur]); });
-const MFMT={tbox:v=>(v*100).toFixed(0)+"%",tsearch:v=>v.toFixed(1)+"×",tmin:v=>Math.round(v*100)+"%",lockSmooth:v=>Math.round(v*100)+"%",stabSmooth:v=>Math.round(v*100)+"%",margin:v=>"+"+Math.round(v*100)+"%",trail:v=>v.toFixed(1)+" s",blend:v=>v?v+" cuadros":"no"};
-const MCHIPS={tfrom:[["last","Último ◆"],["sel","◆ elegido"],["cursor","Cursor"]],tlost:[["go","Seguir e interpolar"],["stop","Frenar"]],tgap:[["smooth","Curva"],["line","Recta"]],trate:[[5,"5"],[10,"10"],[15,"15"],[30,"30"]],mstyle:[["reticle","Mira"],["box","Esquinas"],["dot","Punto"]],speed:[[1,"Normal"],[2,"2×"],[4,"4×"],[8,"8×"],[12,"12×"],[16,"16×"]]};
+const MFMT={tsmooth:v=>v?Math.round(v*100)+"%":"clavado",lockMax:v=>v.toFixed(2)+"×",blendV:v=>String(v),tbox:v=>(v*100).toFixed(0)+"%",tsearch:v=>v.toFixed(1)+"×",tmin:v=>Math.round(v*100)+"%",stabSmooth:v=>Math.round(v*100)+"%",margin:v=>"+"+Math.round(v*100)+"%",trail:v=>v.toFixed(1)+" s",blend:v=>v?v+" cuadros":"no"};
+const MCHIPS={tfrom:[["last","Último ◆"],["sel","◆ elegido"],["cursor","Cursor"]],tlost:[["go","Seguir e interpolar"],["stop","Frenar"]],tgap:[["smooth","Curva"],["line","Recta"]],trate:[[0,"Solo los que quedan"],[5,"5 por s"],[10,"10 por s"],[15,"15 por s"],[30,"30 por s"]],lockFill:[["mirror","Espejo"],["blur","Desenfoque"],["black","Negro"]],mstyle:[["reticle","Mira"],["box","Esquinas"],["dot","Punto"]],speedV:[[2,"2×"],[4,"4×"],[8,"8×"],[12,"12×"],[16,"16×"],[24,"24×"],[32,"32×"]]};
 const curM=()=>cur>=0&&items[cur].kind==="vid"?motionOf(items[cur]):null;
 document.querySelectorAll("input[data-mk]").forEach(el=>{ const k=el.dataset.mk, lab=document.querySelector(`b[data-mv="${k}"]`);
-  el.addEventListener("input",()=>{ const m=curM(); if(!m) return; m[k]=+el.value; paintRange(el); if(lab) lab.textContent=MFMT[k](+el.value); dirty=true; });
+  el.addEventListener("input",()=>{ const m=curM(); if(!m) return; m[k]=+el.value; mSync(m); paintRange(el); if(lab) lab.textContent=MFMT[k](+el.value); dirty=true; });
   el.addEventListener("change",()=>syncUI());
   bound.push(()=>{ const m=curM(); if(!m) return; el.value=m[k]; paintRange(el); if(lab) lab.textContent=MFMT[k](m[k]); }); });
-document.querySelectorAll("[data-m]").forEach(el=>{ const k=el.dataset.m; el.addEventListener("click",()=>{ const m=curM(); if(!m) return; m[k]=!m[k]; dirty=true; syncUI(); });
+document.querySelectorAll("[data-m]").forEach(el=>{ const k=el.dataset.m; el.addEventListener("click",()=>{ const m=curM(); if(!m) return; m[k]=!m[k]; mSync(m); if(m[k]&&el.closest(".layer")) el.closest(".layer").dataset.open="true"; dirty=true; syncUI();
+    if(k==="lock"&&m.lock&&!hasTrack(items[cur])) toast("Falta el punto: elegilo en 2 · Trackeo de punto."); });
   bound.push(()=>{ const m=curM(); el.setAttribute("aria-checked",String(!!(m&&m[k]))); }); });
 document.querySelectorAll("[data-mchips]").forEach(el=>{ const k=el.dataset.mchips;
   for(const [v,label] of MCHIPS[k]){ const b=document.createElement("button"); b.className="chip"; b.textContent=label; b.dataset.v=v;
-    b.addEventListener("click",()=>{ const m=curM(); if(!m||ed.run) return; const t0=k==="trate"&&editMode?edStep(items[cur]):1, t=ed.k*t0; if(k==="trate"&&editMode&&m[k]!==v) edUndoPush(); m[k]=v; dirty=true; if(k==="trate"&&editMode){ if(ed.key>=0) ed.key=Math.round(ed.key*t0*v); edGo(Math.round(t*v)); } syncUI(); }); el.appendChild(b); }
+    b.addEventListener("click",()=>{ const m=curM(); if(!m||ed.run) return; const it=items[cur], re=k==="trate"&&editMode==="track", t=re?edT(it,ed.k):0, tk=re&&ed.key>=0?edT(it,ed.key):-1; if(re&&m[k]!==v) edUndoPush();
+      m[k]=v; if(k==="speedV") m.speedOn=true; if(k==="tgap") m.interp=true; mSync(m); dirty=true; if(re){ ed.key=tk<0?-1:edK(it,tk); edGo(edK(it,t)); } syncUI(); }); el.appendChild(b); }
   bound.push(()=>{ const m=curM(); el.querySelectorAll(".chip").forEach(b=>b.setAttribute("aria-pressed",String(!!m&&String(m[k])===b.dataset.v))); }); });
 document.querySelectorAll("input[data-mtext]").forEach(el=>{ const k=el.dataset.mtext; el.addEventListener("input",()=>{ const m=curM(); if(m){ m[k]=el.value; dirty=true; } });
   bound.push(()=>{ const m=curM(); if(m&&document.activeElement!==el) el.value=m[k]; }); });
-// cuánto del video el punto queda fuera del área que el encuadre puede alcanzar (sin margen no hay lugar para moverse)
-function lockReach(it){
-  const m=motionOf(it), A=m.lock?trackA(it):null; if(!A) return "";
-  let out=0; const n=40;
-  for(let i=0;i<n;i++){ const t=it.trim[0]+(it.trim[1]-it.trim[0])*i/(n-1), p=trackAt(A,t,m.lockSmooth), v=viewAt(it,t);
-    if(Math.hypot(p.x-v.cx,p.y-v.cy)>v.sw*0.04) out++; }
-  return out/n>0.15?" El punto se sale del área que se puede centrar en el "+Math.round(out/n*100)+"% del video: subí el Margen o el Zoom.":"";
-}
 function motionNotes(it){
-  const m=motionOf(it), has=hasTrack(it), cov=has?trackCover(it):0;
-  $("ptNote").textContent=has?"Trackeado "+Math.round(cov*100)+"% del tramo."+(cov<0.995?" Los huecos se interpolan y las puntas quedan quietas.":""):"Sin punto. Abrí el editor, tocá lo que querés seguir y trackealo; si se pierde, lo corregís ahí mismo.";
-  $("pickBtn").textContent=has?"Editar trackeo":"Elegir y trackear punto";
-  const dur=Math.max(0,it.trim[1]-it.trim[0])/m.speed, need=needsCam(m);
-  $("motionNote").textContent="Salida: "+dur.toFixed(1)+" s a "+G.fps+" fps"+(m.speed>1?" (×"+m.speed+", sin audio)":"")+". "+
-    (need?(analysisReady(it)?"Cámara analizada.":"La cámara se analiza al exportar, o tocá Analizar para verlo en la vista previa."):"")+
-    (m.blend&&m.speed===1?" La mezcla de cuadros solo se usa en hyperlapse.":"")+lockReach(it);
-  $("clearPt").hidden=!has;
+  const m=motionOf(it), has=hasTrack(it), cov=has?trackCover(it):0, dur=Math.max(0,it.trim[1]-it.trim[0])/m.speed, nOut=Math.max(1,Math.floor(dur*G.fps+1e-6)), g=trackGrid(it), nTr=Math.floor((it.trim[1]-it.trim[0])/g.step+1e-6);
+  $("motionNote").textContent="Sale de "+dur.toFixed(1)+" s: "+nOut+" cuadros a "+G.fps+" fps"+(m.speed>1?", sin audio":"")+". El tramo se recorta en la pestaña Video.";
+  $("speedNote").textContent=m.speed>1?"Queda 1 de cada "+m.speed+" cuadros"+(G.fps===30?" (si grabaste a 30 fps)":"")+". Elegila antes de trackear si vas a trackear solo los que quedan.":"Velocidad normal.";
+  $("ptState").textContent=has?"trackeado "+Math.round(cov*100)+"% del tramo":"sin punto";
+  $("ptNote").textContent=nTr+" cuadros para trackear. "+(has?(cov<0.995?"Los huecos se completan con 3 · Interpolar; las puntas quedan quietas.":"Completo."):"Elegí algo que se vea en todo el tramo y tenga contraste.");
+  $("pickBtn").textContent=has?"Editar trackeo":"Elegir y trackear punto"; $("clearPt").hidden=!has;
+  let ln="Necesita un punto trackeado.";
+  if(has&&m.lock){ const r=cropRect(it), q=lockZoom(it,trackA(it),m.stab&&analysisReady(it)?it.analysis:null,r.sw,r.sh);
+    ln="Zoom que usa: "+q.z.toFixed(2)+"×. "+(q.need>q.z+0.01?"Para no completar bordes necesitaría "+q.need.toFixed(2)+"×: subí el máximo o dejá que los complete.":"Alcanza sin completar bordes."); }
+  $("lockNote").textContent=ln;
+  $("stabNote").textContent=(m.lock&&has?"Con el punto clavado, corrige solo el giro y los saltos de zoom alrededor del punto. ":"Corrige temblor, giro y zoom recortando un margen. ")+(m.stab?(analysisReady(it)?"Cámara analizada.":"Se analiza al exportar, o tocá Analizar para verlo antes."):"");
 }
+// deja listas las capas de un hyperlapse clásico y lleva a lo que falta
+$("hyperBtn").addEventListener("click",()=>{ const m=curM(); if(!m) return; m.speedOn=m.interp=m.lock=m.stab=true; m.tsmooth=0; mSync(m); dirty=true; syncUI();
+  if(!hasTrack(items[cur])){ openEdit("track"); toast("Tocá algo fijo (un cartel, una ventana) y después Trackear.",4500); } else toast("Listo: velocidad, punto clavado y giro corregido.",2500); });
 
 /* ---------- exportar ---------- */
 let busyExport=false, cancelReq=false, lastResult=null;
@@ -1839,7 +1928,7 @@ async function exportVideo(it,preview){
       for(let j=1;j<=sub;j++){ const ts=Math.min(st+j*m.speed/fps/(sub+1),it.trim[1]-0.01); await seekV(ts); drawView(cctx,video,W,H,viewAt(it,ts),1/(j+1)); }
       if(useClones){
         // después el recorte del sujeto y las copias atrasadas
-        const R=await segRun(comp,W,H); for(const d of R.dets) d.b=srcBox(view,W,H,d);
+        const R=await segRun(comp,W,H); realDets(it,R,view,W,H);
         curCut=await cutout(W,H,R,chooseDets(it,R.dets,st)); if(curCut) buf.set(i,curCut);
         for(const k of [...buf.keys()]) if(k<i-c.n*c.delay){ buf.get(k).bmp.close(); buf.delete(k); }
         opts.clones=(x)=>drawClones(x,W,H,buf,i,curCut,c);
@@ -1923,9 +2012,9 @@ document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>{ ac
 function syncUI(){
   bound.forEach(f=>f());
   const it=cur>=0?items[cur]:null, isVid=it&&it.kind==="vid";
-  $("tabVideo").hidden=!isVid; $("tabMotion").hidden=!isVid; if(!isVid&&(activeTab==="video"||activeTab==="motion")) activeTab="looks";
+  $("tabVideo").hidden=!isVid; $("motionBox").hidden=!isVid; if(!isVid&&activeTab==="video") activeTab="looks";
   document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===activeTab)));
-  ["looks","layers","format","video","motion"].forEach(t=>$("panel-"+t).hidden=!!editMode||t!==activeTab);
+  ["looks","layers","format","video"].forEach(t=>$("panel-"+t).hidden=!!editMode||t!==activeTab);
   $("panel-edit").hidden=!editMode; edSync();
   $("objsBtn").hidden=!isVid; $("objsNote").hidden=!isVid;
   if(isVid){ const n=it.objs?it.objs.subs.length:0; $("objsNote").textContent=L.clones.target==="pick"?(n?n+(n===1?" objeto elegido":" objetos elegidos")+" en este video.":"Todavía no elegiste nada en este video: se van a clonar las personas."):"Abrilo para ver qué se va a clonar en cada cuadro."; }
@@ -1943,7 +2032,7 @@ function syncUI(){
     $("trimAV").textContent=fmtS(it.trim[0]); $("trimBV").textContent=fmtS(it.trim[1]); $("playBtn").textContent=video.paused?"Reproducir":"Pausa"; }
 }
 buildLooks(); syncUI(); takeShared();
-if(/[?&]debug\b/.test(location.search)) window.__studio={items,get cur(){ return cur; },viewAt,ed,video,L:()=>L,trackA,linksOf,objsOf,chooseDets};
+if(/[?&]debug\b/.test(location.search)) window.__studio={items,get cur(){ return cur; },viewAt,ed,video,toOut,motionOf,trackGrid,G,analysisReady,L:()=>L,trackA,linksOf,objsOf,chooseDets};
 })();
 </script>
 </body>

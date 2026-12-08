@@ -85,7 +85,7 @@ Todo está en `studio/index.html`. El JS está dividido en secciones con comenta
 | `G` | Ajustes globales: `fmt` (formato), `size` (1080 o 2160), `fps` de exportación. |
 | `PRESETS` | Los looks incluidos: `[nombre, mk({capa:{...}})]`; `mk` completa con `DEFAULT`. |
 | `it.motion` | Ajustes de movimiento del archivo (`MDEF`): trackeo, centrado, marcador, estabilizar, velocidad, mezcla. |
-| `it.track` | Recorrido del punto: una muestra cada `1/trate` s de **todo** el video (`x`, `y`, confianza `s`, `key` = puesto a mano; `NaN` = sin punto). No depende del recorte ni de la velocidad. `trackA` lo devuelve con los huecos completados. |
+| `it.track` | Recorrido del punto: muestras en la grilla de `trackGrid` sobre **todo** el video (`x`, `y`, confianza `s`, `key` = puesto a mano; `NaN` = sin punto). `trackA` lo devuelve con los huecos completados. |
 | `it.objs` | Objetos para clones: `fr` (detecciones por muestra, cajas en el original) y `subs` (los elegidos a mano, con cortes `from`/`to`). `objsOf` descarta `fr` si cambia el encuadre, la confianza o el detalle. |
 | `it.analysis` | Movimiento de cámara (para estabilizar) con una clave (`analysisKey`) que lo invalida si cambian el recorte, la velocidad o los fps. |
 | `editMode`, `ed` | Editor abierto (`"track"`, `"objs"` o `null`) y su estado: muestra actual, deshacer, arrastre. |
@@ -106,12 +106,17 @@ La vista previa (`loop`) llama a `renderFrame` a resolución de pantalla; la exp
 - **Video:** `runExport` → si hace falta, `analyze` → `exportVideo` → `FrameExport.run` (ver abajo). Para cada cuadro: encuadre (+ mezcla de cuadros en hyperlapse), clones, `renderFrame`. La **vista previa renderizada** es lo mismo a 480 px, sin audio.
 - **Resultado:** botón Compartir (Web Share con archivos, va directo a Instagram o a la galería) o Descargar.
 
-### Movimiento (pestaña de video)
+### Tiempo y movimiento (capas de cada video, en la pestaña Capas)
 
-- **Punto** (`trackRun`): corre siempre denso sobre el original (5 a 30 muestras/s), **nunca** al paso del hyperlapse: a 16× eso era un cuadro cada medio segundo y el punto se perdía. Por muestra, `seekPoint` toma solo el área de búsqueda (`grabWin`, escalada según el tamaño del punto) y correlaciona a color, primero grueso y después fino con subpíxel. Usa dos plantillas: una que se adapta de a poco y un **ancla** (el punto puesto a mano) que corrige la deriva. Arranca en `edOrigin` (último keyframe, keyframe elegido o cursor, según `tfrom`) y para en el próximo keyframe. **No borra nada por adelantado:** cada muestra se reemplaza al encontrarla. Si la confianza baja de `tmin`, según `tlost` frena a los 0,6 s o sigue buscando; al reencontrarlo, el hueco queda en `NaN` y `trackA` lo interpola (curva Hermite o recta, `tgap`).
+Orden: velocidad → trackeo → interpolar y suavizar → clavar al centro → estabilizar → mezcla de cuadros → marcador. `m.speed` y `m.blend` son los valores **efectivos**: los calcula `mSync` a partir de los interruptores (`speedOn`/`speedV`, `blendOn`/`blendV`).
+
+- **Grilla del trackeo** (`trackGrid`): cae siempre justo sobre los cuadros que se exportan (`trim[0] + i·speed/fps`) y los de la mezcla, para no interpolar al clavar. `trate` 0 = solo esos; si no, se subdivide hasta llegar a esa cantidad por segundo. Si cambia la velocidad o el recorte, `trackOf` remuestrea desde el último recorrido editado.
+- **Clavar** (`viewAt` + `lockZoom`): el centro del encuadre es el punto, sin límite en los bordes. El zoom es uno solo para todo el tramo: el necesario para no salirse, con tope `lockMax`. Lo que falte lo completa `drawView` (espejo, desenfoque o negro). `realDets` descarta objetos detectados en los reflejos.
+- **Estabilizar con el punto clavado:** solo aporta giro y escala; `analyze` usa el recorrido del punto para saber dónde comparar.
+- **Punto** (`trackRun`): recorre la grilla de arriba. Con muestras separadas (más de 0,15 s) agranda el área de búsqueda, no usa inercia y prueba tres tamaños, porque entre cuadros lejanos el objeto salta y cambia de escala. Por muestra, `seekPoint` toma solo el área de búsqueda (`grabWin`, escalada según el tamaño del punto) y correlaciona a color, primero grueso y después fino con subpíxel. Usa dos plantillas: una que se adapta de a poco y un **ancla** (el punto puesto a mano) que corrige la deriva. Arranca en `edOrigin` (último keyframe, keyframe elegido o cursor, según `tfrom`) y para en el próximo keyframe. **No borra nada por adelantado:** cada muestra se reemplaza al encontrarla. Si la confianza baja de `tmin`, según `tlost` frena a los 0,6 s o sigue buscando; al reencontrarlo, el hueco queda en `NaN` y `trackA` lo interpola (curva Hermite o recta, `tgap`).
 - **Cámara** (`analyze`): busca cada cuadro un poco después de su inicio (`+0.002 s`; en el instante exacto a veces devuelve el cuadro anterior), lo pasa a gris a 360 px de lado corto (`grayFrame`) y compara 42 parches en grilla entre cuadros consecutivos, descarta atípicos por mediana y ajusta una **similitud** (traslación, giro, escala) por mínimos cuadrados (`frameMotion`).
 - Suavizado gaussiano con **reflexión impar** en los bordes (`gauss`) para que un paneo no quede atrasado al principio y al final.
-- **Estabilizar:** el encuadre se corre por la diferencia entre el movimiento real y el suavizado (`camAt`). **Centrar:** el centro del encuadre es el punto suavizado (`trackAt`). Los dos necesitan **margen**; `lockReach` avisa si el punto se sale de lo alcanzable.
+- **Estabilizar sin punto:** el encuadre se corre por la diferencia entre el movimiento real y el suavizado (`camAt`), dentro del **margen**.
 - **Hyperlapse:** `speed` en `FrameExport.run` (muestrea el original más rápido; sin audio).
 
 ### Objetos para clones
@@ -201,7 +206,7 @@ Con videos sintéticos de los que se conoce el movimiento real: una escena más 
 - Chrome no abre fotos **HEIC**: la cámara tiene que guardar en JPEG.
 - **Sin GPU** todo es lento: Vision con profundidad ~1,3 s por cuadro; Studio con clones ~0,7 s por cuadro; el análisis de movimiento ~3 s por segundo de video. Si se va de la app, Chrome frena el proceso (se pide `wakeLock` para que no se apague la pantalla).
 - Clones: funcionan mejor con el teléfono quieto y alguien que se mueva bastante; si las copias quedan tapadas por el sujeto, más desfase.
-- Centrar en un punto solo puede mover el encuadre dentro del **margen**.
+- Clavar un punto que pasa cerca del borde exige mucho zoom o completar los bordes.
 - En hyperlapse el video sale sin audio.
 - Las exportaciones se arman en memoria (`ArrayBufferTarget`): videos muy largos pueden quedarse sin memoria en el teléfono.
 - YOLO11 es AGPL-3.0: tenerlo en cuenta si el proyecto se vuelve comercial o se distribuye de otra forma.
