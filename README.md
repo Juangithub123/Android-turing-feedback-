@@ -19,7 +19,7 @@ Cada carpeta tiene su propio README de uso (qué hace cada control). Este archiv
 - Los caminos estéticos elegidos: **1 · visión de máquina / archivo**, **3 · cronofotografía**, **4 · analógico intervenido**, con el **desfase de tintas** del riso.
 - El usuario saca fotos y videos con la cámara normal y los procesa después. El tiempo real solo importa como vista previa. La exportación de video es cuadro por cuadro y puede tardar lo que necesite.
 - Todo lo de este README está unido en `main`, que es la rama que publica GitHub Pages.
-- **Nada se probó todavía en un Android real.** Las pruebas fueron en Chromium sin GPU (ver [Pruebas](#pruebas)). Lo primero que conviene hacer con el teléfono en la mano: abrir Studio, instalarlo, compartir una foto y un video desde la galería, exportar y subir a Instagram.
+- Studio ya se usa en un Android real y funciona bien. Los editores de punto y de objetos (los más nuevos) todavía se probaron solo en Chromium sin GPU (ver [Pruebas](#pruebas)).
 
 ---
 
@@ -84,8 +84,11 @@ Todo está en `studio/index.html`. El JS está dividido en secciones con comenta
 | `L` | El **look** actual, compartido por todos los archivos. Un objeto por capa: `grade`, `film`, `riso`, `clones`, `hud`, `blobs`. Sus valores por defecto están en `DEFAULT`. |
 | `G` | Ajustes globales: `fmt` (formato), `size` (1080 o 2160), `fps` de exportación. |
 | `PRESETS` | Los looks incluidos: `[nombre, mk({capa:{...}})]`; `mk` completa con `DEFAULT`. |
-| `it.motion` | Ajustes de movimiento del archivo (`MDEF`): punto, centrado, marcador, estabilizar, velocidad, mezcla. |
-| `it.analysis` | Resultado del análisis de movimiento (recorrido del punto y movimiento de cámara) con una clave (`analysisKey`) que lo invalida si cambian el recorte, la velocidad, los fps o el punto. |
+| `it.motion` | Ajustes de movimiento del archivo (`MDEF`): trackeo, centrado, marcador, estabilizar, velocidad, mezcla. |
+| `it.track` | Recorrido del punto: una muestra cada `1/trate` s de **todo** el video (`x`, `y`, confianza `s`, `key` = puesto a mano; `NaN` = sin punto). No depende del recorte ni de la velocidad. `trackA` lo devuelve con los huecos completados. |
+| `it.objs` | Objetos para clones: `fr` (detecciones por muestra, cajas en el original) y `subs` (los elegidos a mano, con cortes `from`/`to`). `objsOf` descarta `fr` si cambia el encuadre, la confianza o el detalle. |
+| `it.analysis` | Movimiento de cámara (para estabilizar) con una clave (`analysisKey`) que lo invalida si cambian el recorte, la velocidad o los fps. |
+| `editMode`, `ed` | Editor abierto (`"track"`, `"objs"` o `null`) y su estado: muestra actual, deshacer, arrastre. |
 
 ### Un cuadro, paso a paso (`renderFrame`)
 
@@ -105,12 +108,15 @@ La vista previa (`loop`) llama a `renderFrame` a resolución de pantalla; la exp
 
 ### Movimiento (pestaña de video)
 
-- `analyze(it)` recorre el tramo: busca cada cuadro un poco después de su inicio (`+0.002 s`; buscarlo en el instante exacto a veces devuelve el cuadro anterior y arruina la estimación), lo pasa a gris a 360 px de lado corto (`grayFrame`) y:
-  - **Punto:** correlación normalizada de un parche, en media resolución y después afinando, con posición subpíxel (`findPatch`). El modelo del parche se actualiza de a poco. Recorre hacia adelante y hacia atrás desde el cuadro donde se eligió.
-  - **Cámara:** 42 parches en grilla entre cuadros consecutivos, descarte de atípicos por mediana y ajuste de **similitud** (traslación, giro, escala) por mínimos cuadrados (`frameMotion`).
+- **Punto** (`trackRun`): corre siempre denso sobre el original (5 a 30 muestras/s), **nunca** al paso del hyperlapse: a 16× eso era un cuadro cada medio segundo y el punto se perdía. Por muestra, `seekPoint` toma solo el área de búsqueda (`grabWin`, escalada según el tamaño del punto) y correlaciona a color, primero grueso y después fino con subpíxel. Usa dos plantillas: una que se adapta de a poco y un **ancla** (el punto puesto a mano) que corrige la deriva. Si la confianza baja de `tmin` durante 0,6 s se detiene y avisa. Para en el próximo punto puesto a mano.
+- **Cámara** (`analyze`): busca cada cuadro un poco después de su inicio (`+0.002 s`; en el instante exacto a veces devuelve el cuadro anterior), lo pasa a gris a 360 px de lado corto (`grayFrame`) y compara 42 parches en grilla entre cuadros consecutivos, descarta atípicos por mediana y ajusta una **similitud** (traslación, giro, escala) por mínimos cuadrados (`frameMotion`).
 - Suavizado gaussiano con **reflexión impar** en los bordes (`gauss`) para que un paneo no quede atrasado al principio y al final.
 - **Estabilizar:** el encuadre se corre por la diferencia entre el movimiento real y el suavizado (`camAt`). **Centrar:** el centro del encuadre es el punto suavizado (`trackAt`). Los dos necesitan **margen**; `lockReach` avisa si el punto se sale de lo alcanzable.
 - **Hyperlapse:** `speed` en `FrameExport.run` (muestrea el original más rápido; sin audio).
+
+### Objetos para clones
+
+`segRun` (detección) → `chooseDets` (qué se clona) → `cutout` (recorte). El editor y la exportación usan **el mismo** `chooseDets`, así lo que se ve marcado es lo que se procesa. Con "Elegidos a mano", `scanObjs` detecta todo el tramo una vez (cada 0,1–0,2 s) y `linkSub` enlaza a cada elegido hacia adelante y hacia atrás por superposición, cercanía e histograma de color de la máscara. Cortar o sumar solo recalcula el enlace, sin volver a correr el modelo. Si falta detectar algo, se hace antes de exportar.
 
 ### Manchas
 
