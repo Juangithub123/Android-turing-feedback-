@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111">
+<title>Compresor</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#111;--card:#1c1c1c;--line:#2c2c2c;--fg:#eee;--mut:#999;--acc:#3ee6b0;--bad:#ff6b6b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.35 system-ui,sans-serif;padding:12px 12px 110px}
+h1{font-size:20px;margin:4px 2px 12px;letter-spacing:.5px}
+h1 small{color:var(--mut);font-weight:400;font-size:13px}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tab{flex:1;padding:11px 0;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:10px;font-size:15px}
+.tab.on{background:var(--acc);color:#000;border-color:var(--acc);font-weight:600}
+#presets{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.preset{text-align:left;padding:9px 10px;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:10px}
+.preset b{display:block;font-size:14px}
+.preset span{font-size:11.5px;color:var(--mut)}
+.preset.on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.custom{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:8px;display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center;font-size:14px}
+.custom[hidden]{display:none}
+select,input[type=range]{width:100%}
+select{background:#000;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px}
+.pick{display:block;margin:12px 0 8px;padding:16px;text-align:center;border:2px dashed var(--line);border-radius:12px;color:var(--acc);font-weight:600}
+.pick input{display:none}
+.opts{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mut);margin:4px 2px 10px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:6px}
+.name{font-size:14px;word-break:break-all}
+.meta{font-size:12px;color:var(--mut);margin:2px 0 6px}
+.bar{height:6px;background:#000;border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc);transition:width .2s}
+small{color:var(--mut)}
+.res{font-size:14px}
+.res em{font-style:normal;margin-left:6px;font-weight:600}
+.ok{color:var(--acc)}.bad{color:var(--bad)}
+.err{color:var(--bad);font-size:13px}
+.acts{display:flex;gap:6px;margin-top:8px}
+.acts button,.row button{flex:1;padding:9px;border-radius:8px;border:1px solid var(--line);background:#000;color:var(--fg);font-size:14px}
+.foot{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%);display:flex;gap:8px}
+#go{flex:1;padding:15px;border:0;border-radius:12px;background:var(--acc);color:#000;font-size:17px;font-weight:700}
+#go:disabled{opacity:.35}
+#go.stop{background:var(--bad)}
+.row{display:flex;gap:6px;margin:6px 0}
+.warn{background:#3a2a00;border:1px solid #6a5000;color:#ffd36b;padding:8px 10px;border-radius:8px;font-size:13px;margin-bottom:8px}
+</style>
+</head>
+<body>
+<h1>Compresor <small>foto · video · audio, todo en el teléfono</small></h1>
+<div class="warn" id="noWC" hidden>Este navegador no tiene WebCodecs: video y audio no van a andar. Usá Chrome actualizado.</div>
+
+<div class="tabs">
+  <button class="tab" data-mode="video">Video</button>
+  <button class="tab" data-mode="image">Foto</button>
+  <button class="tab" data-mode="audio">Audio</button>
+</div>
+
+<div id="presets"></div>
+
+<div class="custom" id="custom-video" hidden>
+  <label>Lado corto</label><select id="cvShort"><option>360</option><option>480</option><option selected>720</option><option>1080</option><option value="99999">Original</option></select>
+  <label>Bitrate <span id="cvBrV">2</span> Mbps</label><input id="cvBr" type="range" min="0.3" max="12" step="0.1" value="2">
+  <label>FPS máx.</label><select id="cvFps"><option value="">Original</option><option>24</option><option selected>30</option><option>60</option></select>
+  <label>Audio</label><select id="cvAudio"><option value="no">Sin audio</option><option>64</option><option selected>128</option><option>192</option></select>
+  <label>Formato</label><select id="cvCont"><option value="mp4">MP4</option><option value="webm">WebM</option></select>
+</div>
+<div class="custom" id="custom-image" hidden>
+  <label>Lado mayor</label><select id="ciMax"><option>640</option><option>1080</option><option selected>1600</option><option>2048</option><option value="0">Original</option></select>
+  <label>Formato</label><select id="ciType"><option value="image/jpeg">JPEG</option><option value="image/webp" selected>WebP</option><option value="image/png">PNG</option></select>
+  <label>Calidad <span id="ciQV">80</span></label><input id="ciQ" type="range" min="30" max="100" value="80">
+</div>
+<div class="custom" id="custom-audio" hidden>
+  <label>Formato</label><select id="caCont"><option value="mp3">MP3</option><option value="ogg">Opus (.ogg)</option><option value="m4a">AAC (.m4a)</option></select>
+  <label>Bitrate <span id="caBrV">128</span> kbps</label><input id="caBr" type="range" min="24" max="320" step="8" value="128">
+  <label>Canales</label><select id="caCh"><option value="">Original</option><option value="1">Mono</option><option value="2">Estéreo</option></select>
+</div>
+
+<label class="pick"><span id="pickLabel">Elegir videos</span><input id="pick" type="file" multiple></label>
+<div class="opts">
+  <label><input type="checkbox" id="bg" checked> Seguir en segundo plano</label>
+  <label><input type="checkbox" id="awake"> Pantalla siempre encendida</label>
+</div>
+
+<div class="row"><button id="shareAll" hidden>Compartir todos</button><button id="clear">Limpiar lista</button></div>
+<div id="list"></div>
+
+<div class="foot"><button id="go" disabled>Comprimir</button></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
