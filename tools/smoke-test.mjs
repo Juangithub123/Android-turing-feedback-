@@ -1,6 +1,5 @@
-// Prueba rápida de las apps en Chromium (Playwright): carga cada página, recorre lo principal de Turing Studio
-// (looks, capas con guías, exportar foto y video, vista previa borrador, cámara simulada) con una foto y un video
-// generados en el navegador, y falla si hay errores de JavaScript.
+// Prueba rápida de las apps en Chromium (Playwright): carga cada página, recorre lo principal de Turing Studio v1
+// y v2 con una foto y un video generados en el navegador, y falla si hay errores de JavaScript.
 //
 // Uso (desde la raíz del repo):
 //   node tools/smoke-test.mjs              → usa los CDN (necesita acceso a cdn.jsdelivr.net)
@@ -61,11 +60,11 @@ async function open(where, url) {
 const step = s => console.log("· " + s);
 
 // --- páginas que solo se cargan ---
-for (const [name, url, ready] of [["Feedback", "/", null], ["YOLO", "/yolo/", () => document.getElementById("load").hidden], ["Vision", "/vision/", null], ["Studio v1", "/studio/v1.html", null]]) {
+for (const [name, url, ready] of [["Feedback", "/", null], ["YOLO", "/yolo/", () => document.getElementById("load").hidden], ["Vision", "/vision/", null]]) {
   step(`${name}: carga`);
   const p = await open(name, url);
   if (ready) await p.waitForFunction(ready, null, { timeout: 120000 }).catch(() => fail(name, "el modelo no terminó de cargar"));
-  await p.waitForTimeout(1500); await p.screenshot({ path: path.join(SHOTS, `${name.toLowerCase().replace(/ /g, "-")}.png`) }); await p.close();
+  await p.waitForTimeout(1500); await p.screenshot({ path: path.join(SHOTS, `${name.toLowerCase()}.png`) }); await p.close();
 }
 
 // --- Studio ---
@@ -89,21 +88,73 @@ await page.setInputFiles("#files", [
   { name: "prueba.jpg", mimeType: "image/jpeg", buffer: Buffer.from(media.img) },
   { name: "prueba.webm", mimeType: "video/webm", buffer: Buffer.from(media.vid) }]);
 await page.waitForTimeout(2500);
-const ok = (cond, msg) => { if (!cond) fail("Studio", msg); };
 const looks = await page.$$eval(".look span", e => e.map(x => x.textContent));
-step(`Studio: ${looks.length} looks`);
+step(`Studio: ${looks.length} looks (${looks.join(", ")})`);
+for (let i = 1; i <= looks.length; i++) { await page.click(`.look:nth-child(${i})`); await page.waitForTimeout(120); }
+await shot("looks");
+step("Studio: capas y manchas");
+await page.click(".tab[data-tab=layers]");
+await page.click('[data-on="blobs"]');
+for (const src of ["bright", "dark", "range", "color", "sat", "edges", "motion"]) await page.click(`[data-chips="blobs.src"] .chip[data-v="${src}"]`);
+for (const f of ["invert", "pixel", "tint", "blur", "glitch", "zoom", "spot", "none"]) await page.click(`[data-chips="blobs.fill"] .chip[data-v="${f}"]`);
+await shot("layers");
+await page.click('[data-on="sort"]'); await page.waitForTimeout(300); await page.click('[data-on="sort"]');
+step("Studio: exportar foto");
+await page.click("#expBtn"); await page.waitForSelector("#result:not([hidden])", { timeout: 60000 });
+console.log("  " + await page.textContent("#resInfo")); await page.click("#resClose");
+step("Studio: editor de punto y de objetos");
+await page.click(".strip .thumb:nth-child(2)"); await page.waitForTimeout(1500);
+await page.click(".tab[data-tab=layers]"); await page.click("#pickBtn"); await page.waitForTimeout(600);
+const vb = await page.locator("#view").boundingBox(); await page.mouse.click(vb.x + vb.width / 2, vb.y + vb.height / 2);
+await page.click("#edFwd"); await page.waitForSelector("#edFwd:visible", { timeout: 60000 }); await page.waitForTimeout(300);
+console.log("  " + await page.textContent("#edNote")); await shot("editor-punto");
+await page.click("#edCutF"); await page.click("#edUndo"); await page.click("#edDone"); await page.waitForSelector("#panel-edit", { state: "hidden" });
+await page.click('[data-m="lock"]'); await page.click('[data-mchips="lockFill"] .chip[data-v="blur"]'); await page.waitForTimeout(200); await page.click('[data-mchips="lockFill"] .chip[data-v="mirror"]'); await page.waitForTimeout(200); await shot("clavado");
+await page.click('[data-m="lock"]'); await page.click("#clearPt"); await page.click('[data-on="clones"]'); await page.click("#objsBtn");
+await page.waitForFunction(() => /detectad/i.test(document.getElementById("edNote").textContent), null, { timeout: 120000 }).catch(() => fail("Studio", "el editor de objetos no detectó"));
+console.log("  " + await page.textContent("#edNote")); await shot("editor-objetos");
+await page.click("#edDone"); await page.waitForSelector("#panel-edit", { state: "hidden" }); await page.click('[data-on="clones"]');
+step("Studio: efectos de tiempo");
+await page.evaluate(() => document.querySelectorAll("#timeBox .layer").forEach(l => l.dataset.open = "true"));
+for (const k of ["motion", "slit", "tdisp", "trails"]) await page.click(`[data-on="${k}"]`);
+await page.click('[data-chips="tdisp.by"] .chip[data-v="motion"]');
+for (const [k, vs] of [["motion.ref", ["bg", "first", "ago"]], ["motion.view", ["mask", "now", "none", "accum"]], ["motion.bg", ["still", "black"]], ["slit.mode", ["slit", "map"]], ["trails.mode", ["long", "light", "max", "min", "move"]], ["trails.mask", ["still", "motion"]]])
+  for (const v of vs) { await page.click(`[data-chips="${k}"] .chip[data-v="${v}"]`); await page.waitForTimeout(150); }
+await shot("tiempo");
+step("Studio: video con estabilizar + hyperlapse 2× + Vigilancia");
+await page.click(".strip .thumb:nth-child(2)"); await page.waitForTimeout(1500);
+await page.click(".tab[data-tab=looks]"); await page.click(`.look:nth-child(${looks.indexOf("Vigilancia") + 1})`);
+await page.click(".tab[data-tab=layers]"); await page.click('[data-m="stab"]'); await page.click('[data-m="speedOn"]'); await page.click('[data-mchips="speedV"] .chip[data-v="2"]');
+const t0 = Date.now();
+await page.click("#expBtn");
+await page.waitForSelector("#result:not([hidden])", { timeout: 600000 }).catch(() => fail("Studio", "la exportación de video no terminó"));
+console.log(`  ${await page.textContent("#resInfo")} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+await shot("video-result");
+await page.click("#resClose");
+
+// --- Studio v2 ---
+{
+const page = await open("Studio v2", "/studio/v2.html");
+const shot = n => page.screenshot({ path: path.join(SHOTS, `studio-v2-${n}.png`) });
+await page.setInputFiles("#files", [
+  { name: "prueba.jpg", mimeType: "image/jpeg", buffer: Buffer.from(media.img) },
+  { name: "prueba.webm", mimeType: "video/webm", buffer: Buffer.from(media.vid) }]);
+await page.waitForTimeout(2500);
+const ok = (cond, msg) => { if (!cond) fail("Studio v2", msg); };
+const looks = await page.$$eval(".look span", e => e.map(x => x.textContent));
+step(`Studio v2: ${looks.length} looks`);
 for (let i = 1; i <= looks.length; i++) { await page.click(`.look:nth-child(${i})`); await page.waitForTimeout(150); }
 await shot("looks");
-step("Studio: capas (Profundidad como guía → Pixel sorting guiado)");
+step("Studio v2: capas (Profundidad como guía → Pixel sorting guiado)");
 await page.click(`.look:nth-child(${looks.indexOf("Sorting de profundidad") + 1})`);
 await page.click(".tab[data-tab=layers]");
-await page.waitForFunction(() => /lista|error/.test(document.getElementById("mlstat").textContent), null, { timeout: 180000 }).catch(() => fail("Studio", "la profundidad no terminó de cargar"));
+await page.waitForFunction(() => /lista|error/.test(document.getElementById("mlstat").textContent), null, { timeout: 180000 }).catch(() => fail("Studio v2", "la profundidad no terminó de cargar"));
 ok(!/error/.test(await page.textContent("#mlstat")), "error de la IA: " + await page.textContent("#mlstat"));
 const names = () => page.$$eval("#layerList .lrow b", e => e.map(x => x.textContent));
 const before = await names(); step("  capas: " + before.join(" > "));
 ok(before[0] === "Profundidad" && (await page.textContent("#layerList .lrow:nth-child(2) small")).includes("usa Profundidad"), "el sorting no usa la guía de profundidad");
 await shot("layers");
-step("Studio: glitch invisible como guía, duplicar, reordenar, deshacer");
+step("Studio v2: glitch invisible como guía, duplicar, reordenar, deshacer");
 await page.click("#addLayer"); await page.click(".catitem:has-text('Glitch')");
 await page.click("#layerEditor .chip.guide:has-text('Solo guía')");
 await page.click("#layerEditor [data-a=back]");
@@ -115,34 +166,37 @@ ok(b2[1] === b1[2] && b2[2] === b1[1], "subir no reordenó");
 await page.click("#undoBtn"); ok(JSON.stringify(await names()) === JSON.stringify(b1), "deshacer no volvió atrás");
 await page.click("#redoBtn");
 await shot("layers-edit");
-step("Studio: exportar foto");
+step("Studio v2: exportar foto");
 await page.click(".strip .thumb:nth-child(1)"); await page.waitForTimeout(800);
 await page.click("#expBtn");
 if (!(await page.isHidden("#choice"))) await page.click("#choiceActs button:nth-child(1)"); // si hay capas animadas, elige Foto
-await page.waitForSelector("#result:not([hidden])", { timeout: 120000 }).catch(() => fail("Studio", "la foto no se exportó"));
+await page.waitForSelector("#result:not([hidden])", { timeout: 120000 }).catch(() => fail("Studio v2", "la foto no se exportó"));
 console.log("  " + await page.textContent("#resInfo")); await page.click("#resClose");
-step("Studio: video con look Vigilancia, estabilizar y hyperlapse 2×");
+step("Studio v2: video con look Vigilancia, estabilizar y hyperlapse 2×");
 await page.click(".strip .thumb:nth-child(2)"); await page.waitForTimeout(1500);
 await page.click(".tab[data-tab=looks]"); await page.click(`.look:nth-child(${looks.indexOf("Vigilancia") + 1})`);
 await page.click(".tab[data-tab=video]"); await page.click("#stabSw"); await page.click('#speedChips .chip[data-v="2"]');
 await page.click("#prevDraft");
-await page.waitForSelector("#result:not([hidden])", { timeout: 300000 }).catch(() => fail("Studio", "la vista previa borrador no terminó"));
+await page.waitForSelector("#result:not([hidden])", { timeout: 300000 }).catch(() => fail("Studio v2", "la vista previa borrador no terminó"));
 console.log("  borrador: " + await page.textContent("#resInfo")); await page.click("#resClose");
 let t0 = Date.now(); await page.click("#expBtn");
-await page.waitForSelector("#result:not([hidden])", { timeout: 600000 }).catch(() => fail("Studio", "la exportación de video no terminó"));
+await page.waitForSelector("#result:not([hidden])", { timeout: 600000 }).catch(() => fail("Studio v2", "la exportación de video no terminó"));
 console.log(`  ${await page.textContent("#resInfo")} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 await shot("video-result"); await page.click("#resClose");
-step("Studio: cámara en vivo (simulada): foto y video");
+step("Studio v2: cámara en vivo (simulada): foto y video");
 await page.click("#camBtn"); await page.waitForTimeout(2500); await shot("camera");
-await page.click("#shutter"); await page.waitForSelector("#result:not([hidden])", { timeout: 60000 }).catch(() => fail("Studio", "la foto de la cámara no salió"));
+await page.click("#shutter"); await page.waitForSelector("#result:not([hidden])", { timeout: 60000 }).catch(() => fail("Studio v2", "la foto de la cámara no salió"));
 await page.click("#resClose");
 await page.click("#camRec"); await page.waitForTimeout(1500); await page.click("#camRec");
-await page.waitForSelector("#result:not([hidden])", { timeout: 30000 }).catch(() => fail("Studio", "la grabación de la cámara no salió"));
+await page.waitForSelector("#result:not([hidden])", { timeout: 30000 }).catch(() => fail("Studio v2", "la grabación de la cámara no salió"));
 console.log("  " + await page.textContent("#resInfo")); await page.click("#resClose"); await page.click("#camExit");
-step("Studio: ajustes");
+step("Studio v2: ajustes");
 await page.click(".tab[data-tab=settings]"); await page.waitForTimeout(800);
 ok((await page.textContent("#devInfo")).includes("WebCodecs"), "falta la información del teléfono");
 await shot("settings");
+
+await page.close();
+}
 
 await browser.close(); server.close();
 console.log(errors.length ? `\n${errors.length} problema(s).` : "\nTodo bien: sin errores.");

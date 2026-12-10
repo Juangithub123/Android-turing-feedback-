@@ -63,7 +63,7 @@ class Model {
         const make = e => serialCreate(() => ort.InferenceSession.create(buf, { executionProviders: [e], graphOptimizationLevel: "all", ...(this.def.opts || {}) }));
         try {
           this.sess = await make(ep); this.ep = ep;
-          await withTimeout(this.warmup(ort), ep === "webgpu" ? 60000 : 120000, "la primera inferencia tardó demasiado");
+          await withTimeout(this.warmup(ort), ep === "webgpu" ? 30000 : 120000, "la primera inferencia tardó demasiado");
         } catch (e) {
           if (ep !== "webgpu") throw e;
           console.warn("WebGPU falló para " + this.key + ", sigo en CPU:", e);

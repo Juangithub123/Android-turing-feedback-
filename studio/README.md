@@ -1,79 +1,72 @@
 # Turing Studio
 
-App para darle una identidad visual a fotos, videos y a la cámara en vivo, y exportar listo para Instagram. Se instala como app en Android (PWA) y aparece en el menú **Compartir** de la galería. La versión anterior sigue en [`v1.html`](v1.html) (también enlazada desde Ajustes).
+App para darle una identidad visual a fotos y videos ya sacados con la cámara del teléfono, y exportarlos listos para Instagram. Se instala como app en Android (PWA) y aparece en el menú **Compartir** de la galería.
+
+> **Studio v2 (en prueba):** capas reordenables con guías y máscaras, cámara en vivo con efectos, exportación más rápida y medición del teléfono. Está en [`v2.html`](v2.html) (o **Formato → Probar Studio v2**); su uso, en [README-v2.md](README-v2.md).
 
 ## Uso
 
-1. Abrí `…/studio/` en Chrome para Android y, desde el menú ⋮, elegí **Instalar app** (o **Agregar a la pantalla principal**). La primera vez la página se recarga sola una vez: así la IA puede usar varios núcleos.
-2. Desde la galería: elegí fotos o videos → **Compartir** → **Studio**. También podés tocar **+** (Abrir) o **◉** (Cámara).
-3. Elegí un **look** y ajustá sus **capas**. Mantené apretada la imagen para ver el original; arrastrala para mover el encuadre; tocala para pausar o reproducir.
-4. **Exportar** → **Compartir** (directo a Instagram o a la galería) o **Descargar**. Con varios archivos, **Exportar todas con este look** arma el carrusel completo.
+1. Abrí `…/studio/` en Chrome para Android y, desde el menú ⋮, **Agregar a la pantalla principal** (o **Instalar app**).
+2. Desde la galería: elegí una o varias fotos o videos → **Compartir** → **Studio**. También podés usar **+ Abrir** dentro de la app.
+3. Elegí un **look**, ajustá las **capas**, el **formato** (4:5, 1:1, 9:16, 16:9 u original) y arrastrá la imagen para mover el encuadre. Mantené apretado para ver el original.
+4. **Exportar** → **Compartir** (directo a Instagram o a la galería) o **Descargar**. Con varios archivos cargados, **Exportar todas con este look** arma el carrusel completo y lo comparte de una vez.
+
+En video: recortá el inicio y el fin, elegí 24, 30 o 60 fps y usá **Vista previa renderizada** para ver el resultado en baja resolución (con los clones incluidos) antes de exportar en calidad final. La exportación es cuadro por cuadro, con el audio original.
 
 ## Capas
 
-Las capas se aplican **de arriba hacia abajo**, como en Photoshop o Snapseed. Arrastrá desde **≡** (o usá ▲▼) para cambiar el orden, tocá **●** para apagar una, y tocá su nombre para editarla. En el editor: **Duplicar** (para corrección por zonas, por ejemplo dos Revelados con máscaras distintas), **Subir**, **Bajar** y **Eliminar**. **↶ ↷** deshacen y rehacen.
+- **Revelado:** exposición, contraste, luces, sombras, temperatura, tinte, saturación, desvanecer, blanco y negro y tono partido.
+- **Película:** grano (cantidad y tamaño), halación, difusión, viñeta y nitidez.
+- **Riso / desfase:** tintas RGB corridas, o duotono riso con dos tintas sobre papel, desfase con ángulo y semitono opcional.
+- **Clones** (video): **Ver y elegir objetos** muestra lo detectado en cada cuadro y qué se va a clonar (pintado). Tocá un objeto para sumarlo; tocá uno elegido para quitarlo o cortarlo desde ese momento. **Detectar todo el video** sigue a los elegidos para revisarlos en la línea de tiempo antes de procesar. Recorta personas u objetos con YOLO11n-seg (el modelo de `../vision/`) y los repite con desfase de tiempo; copias, desfase, opacidad, color por copia (tintas riso, ámbar, arcoíris), corrimiento, mezcla y desvanecido.
+- **Archivo:** fecha y hora, coordenadas GPS (leídas del EXIF de las fotos y de los metadatos de los videos), código de tiempo, marcas de esquina y texto propio.
 
-Cada capa tiene, además de sus controles:
+- **Manchas:** detecta y sigue manchas. Funciona en la vista previa en vivo.
+  - **Qué detectar:** movimiento (con memoria que deja estela), luces, sombras, rango de luz (desde/hasta), color (tono, tolerancia y saturación mínima; **Tomar color de la imagen** lo elige tocando), saturación o bordes. Se puede invertir la selección.
+  - **Limpieza y seguimiento:** detalle de la detección, desenfoque previo, limpiar ruido, unir pedazos, tamaño mínimo y máximo, cantidad, salto máximo entre cuadros, persistencia (cuántos cuadros sobrevive una mancha perdida) y suavizado.
+  - **Forma y color:** esquinas, recuadro, círculo, contorno real de la mancha, mira o sin forma; ver la máscara como celdas o suave; un color o uno por mancha.
+  - **Relleno** (con forma de caja o de la mancha): invertir, pixelar, teñir, desenfocar, glitch, lupa o foco (oscurece lo de afuera).
+  - **Uniones y estelas:** cadena, vecinos, red, plexus (se desvanece con la distancia) o al centro; estela del recorrido de cada mancha.
+  - **Etiquetas:** número, número y posición, o todo (área y velocidad), con prefijo propio y tamaño; panel de datos con la lista de manchas.
 
-- **Mezcla:** opacidad y modo (normal, trama, multiplicar, superponer, luz suave, sumar, aclarar, oscurecer, diferencia, color, luminosidad).
-- **Máscara · dónde se aplica:** en toda la imagen, según su propia luz, o según una **guía** de más arriba, con **Desde**, **Hasta**, **Suavidad** e **Invertir**.
-- **Salida:** *Cambia la imagen* o **Solo guía (no se ve)**. Cualquier capa puede pasar a ser guía: un Glitch invisible que después usa un Pixel sorting, por ejemplo. **Ver la guía en la vista previa** muestra el mapa.
-- **∿ Animar:** cada deslizador se puede animar (seno, triángulo, rampa, cuadrada, ruido o saltos) con velocidad, amplitud y fase. En una foto, las capas animadas la convierten en video al exportar.
+### Efectos de tiempo (solo video, se ven al reproducir)
 
-### Guías
+- **Detección de movimiento:** compara cada cuadro con el de hace un rato, con un fondo aprendido o con el primer cuadro. Se ajustan umbral, tiempo comparado, limpieza y fade. Muestra la máscara, solo lo que se mueve o el movimiento acumulado (con fade o sin borrar) sobre negro, blanco, el video o el fondo quieto.
+- **Slit-scan:** imagen barrida (vertical, horizontal, diagonal o radial) o rendija fija, con duración y franjas.
+- **Desplazamiento temporal:** el atraso depende de la profundidad, las luces, las sombras, el movimiento o un ruido.
+- **Estelas y exposición:** de movimiento, larga exposición, luces (light trails), claras u oscuras; con duración o sin borrar.
 
-Calculan un mapa que no se ve: lo usan las capas de **abajo** como máscara, para ordenar píxeles, desplazar o detectar manchas.
+### Profundidad y píxeles (fotos y video)
 
-- **Profundidad** (IA): modelo **rápido** (MiDaS small, 17 MB) o **preciso** (Depth Anything V2, 27 MB); rango **Lejos desde / Cerca hasta**, curva, invertir, suavizado espacial y en el tiempo, y **Calcular cada** N cuadros en video.
-- **Personas y objetos** (IA, YOLO11n-seg): qué segmentar, confianza, borde suave, agrandar.
-- **Movimiento**, **Luz o color**, **Bordes** y **Degradado** (lineal o radial, para tilt-shift).
+- **Profundidad:** niebla, foco, curvas de nivel, mapa, recorte, relieve y escáner.
+- **Pixel sorting:** dirección, clave (luz, tono, saturación), rango, largo e irregularidad.
 
-Ejemplo: *Profundidad (Lejos 20%, Cerca 70%) → Pixel sorting guiado por Profundidad → Revelado*. El sorting solo ordena la franja de distancia elegida y el revelado se aplica encima de todo.
+**Aplicar en** limita una capa a lo que se mueve, lo quieto, lo cercano o lo lejano. También está en Revelado, Película y Riso.
 
-### Efectos
+## Tiempo y movimiento (pestaña Capas, en videos)
 
-- **Color:** Revelado (exposición, contraste, luces, sombras, blancos, negros, temperatura, tinte, saturación, intensidad, desvanecer, blanco y negro con filtro, tono partido).
-- **Película y óptica:**
-  - **Grano:** cantidad, tamaño, aspereza, color, respuesta, más en sombras, cambia o no en cada cuadro.
-  - **Halación:** cantidad, umbral y su suavidad, radio, color, halo alrededor, saturación.
-  - **Glow:** brillo, Pro-Mist o niebla; cantidad, umbral, suavidad, radio, tono, saturación.
-  - **Dispersión:** aberración cromática radial (de lente) o lineal (prisma); cantidad, ángulo, centro limpio, calidad, espectro continuo, centro.
-  - **Destello:** desde las luces de la imagen o desde un punto fijo; umbral, intensidad, fantasmas (cantidad, separación, tamaño, color), halo y su radio, estría anamórfica (largo, color) y rayos de estrella.
-  - **Viñeta**, **Nitidez** y **Desenfoque** (gaussiano, de movimiento o radial: usalo con una máscara).
-- **Impresión:** Riso / desfase (tintas corridas o duotono, semitono, papel) y Tramado (1 bit, Bayer, ruido o líneas, con tintas).
-- **Glitch y sorting:**
-  - **Glitch:** bloques, desplazamiento, RGB, líneas, ruido, posterizar, velocidad, semilla.
-  - **Pixel sorting:** dirección (cualquier ángulo), ordenar por luz, tono, saturación o un canal; tramos por umbral, bordes, aleatorios o línea entera; largo y variación. Con guía: la guía decide los tramos, el orden, ambos, o se ordenan sus propios píxeles. **Movimiento:** respirar (umbral que sube y baja), girar, derretir o deriva, con velocidad y amplitud. **Detalle** completo, medio o rápido.
-  - **Desplazar por guía:** corre, ondula o arrastra los píxeles según una guía.
-- **Tiempo:** Eco (estela con zoom, giro, corrimiento y tono por cuadro) y Clones (copias del sujeto con desfase de tiempo; solo video).
-- **Superposición:** Manchas (detecta y sigue movimiento, luz, color, bordes o una guía; formas, rellenos, uniones, estelas, etiquetas) y Archivo (fecha, GPS, código de tiempo, marcas, texto).
+**Armar hyperlapse** activa velocidad, clavado y estabilización, y abre el editor para elegir el punto. Cada paso es una capa aparte, en este orden:
 
-## Vista previa rápida
+1. **Velocidad:** 2× a 32×, sin audio.
+2. **Trackeo de punto:** **Solo los que quedan** trackea nada más que los cuadros del video acelerado (rápido, con saltos más grandes); 5 a 30 por segundo agrega intermedios y se pierde menos.
+  - Tocá la imagen sobre lo que querés seguir. El recuadro chico es **lo que se sigue** y el punteado es el **área de búsqueda**; los dos se agrandan desde su esquina o con los deslizadores.
+  - **Keyframes (◆):** se agrega uno cada vez que movés el punto a mano, en cualquier momento del clip. Tocá un rombo en la línea de tiempo (o **‹ ◆** / **◆ ›**) para elegirlo; **Quitar ◆** lo borra.
+  - **Trackear ▶** o **◀ Trackear** siguen el punto a la vista hasta el próximo keyframe. **Trackear desde** elige el arranque: el **último ◆** que pusiste, el **◆ elegido** o el **cursor**. Solo se reemplaza lo que se va encontrando; lo demás queda como estaba.
+  - **Si se pierde:** **Seguir e interpolar** sigue buscando y, cuando lo reencuentra, completa el hueco (en curva o recta); **Frenar** se detiene ahí.
+  - **Línea de tiempo:** turquesa bien, ámbar dudoso, violeta interpolado, rojo sin punto. El rombo ámbar es desde donde va a arrancar. **Ir a lo dudoso** salta al próximo tramo con problemas.
+  - **Cortar ▶** y **◀ Cortar** borran desde el cuadro actual; **Deshacer** lo recupera.
+3. **Interpolar y suavizar:** completa los huecos (curva o recta) y suaviza el recorrido. En 0% el punto queda clavado.
+4. **Clavar al centro:** el punto queda fijo en el centro todo el video. **Zoom máximo** limita cuánto se amplía; si falta imagen en los bordes, se completa con espejo, desenfoque o negro. La app dice qué zoom haría falta para no completar nada.
+5. **Estabilizar cámara:** sin punto corrige temblor, giro y zoom; con el punto clavado, solo giro y saltos de zoom. Se analiza al exportar, o con **Analizar cámara**.
+6. **Mezcla de cuadros:** promedia cuadros salteados para dar desenfoque de movimiento.
+7. **Marcador:** mira, esquinas o punto, con estela y etiqueta.
 
-- **Vista: auto** (abajo a la izquierda) baja la resolución si el teléfono no llega y la sube cuando sobra. Tocala para fijar **rápida**, **normal** o **máxima**.
-- La IA corre aparte: la imagen no se traba mientras calcula, y muestra el último mapa listo.
-- En la pestaña **Video**: **Borrador ultra rápido** (360 px a 12 cuadros por segundo, la IA cada 2 cuadros) y **Media** (540 px a 24) renderizan el tramo con todas las capas, incluidos los clones, para ver el resultado real antes de exportar.
-- **Ajustes → Medir este teléfono** prueba la GPU, la IA (en GPU y CPU) y la codificación de video, y con **Aplicar recomendaciones** elige la resolución de la vista previa y dónde corre cada modelo. **Copiar resultados** sirve para compartir la medición.
+## Looks incluidos
 
-## Video y movimiento
-
-- Recorte de inicio y fin, 24, 30 o 60 cuadros por segundo, y velocidad (hyperlapse 2× a 16× con mezcla de cuadros).
-- **Estabilizar**, **Seguimiento de punto** (marcador con estela y etiqueta) y **Centrar encuadre** en el punto. El análisis se hace al exportar, o antes con **Analizar movimiento**.
-- La exportación decodifica y codifica con el hardware del teléfono (WebCodecs) y copia el audio original sin recodificarlo. En navegadores sin WebCodecs (Firefox) se graba cuadro por cuadro con MediaRecorder, más lento y sin audio.
-
-## Cámara en vivo
-
-Tocá **◉**: las capas se aplican sobre la cámara en tiempo real. **⟲** cambia de cámara; el botón grande saca una foto procesada a resolución completa (el original queda en la tira para volver a editarlo); **●** graba video con el efecto y el micrófono. En la cámara conviene un look liviano: las capas de IA bajan la fluidez.
-
-## Navegadores
-
-- **Chrome** para Android: todo. La IA usa la GPU (WebGPU) en Android 12 o más nuevo con GPU Qualcomm o ARM; si falla o tarda, pasa sola a la CPU y lo recuerda.
-- **Brave:** igual que Chrome (es el mismo motor). Si los escudos bloquean algo, desactivalos para este sitio.
-- **Firefox:** funciona sin WebGPU ni WebCodecs: la IA corre en la CPU y el video se exporta grabando (más lento, sin audio).
+Natural+, Tibio, Tibio corrido, Archivo, Archivo riso, Vigilancia, Red de luces, Mosaico, Rastreo color, Cronos, Cronos riso y Riso ámbar. Los looks propios se guardan en el teléfono con **Guardar look actual**.
 
 ## Notas
 
 - Chrome no abre fotos HEIC: si tu cámara las guarda así, cambiala a JPEG.
 - Para que aparezcan las coordenadas, la cámara tiene que tener activada la ubicación.
-- Los modelos se bajan la primera vez que se usan (12 a 27 MB) y quedan guardados. **Ajustes → Borrar modelos descargados** libera ese espacio.
-- La app funciona sin conexión una vez abierta con conexión (los modelos, si ya se bajaron).
+- Los clones funcionan mejor con el teléfono quieto (trípode o apoyado).

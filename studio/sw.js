@@ -1,15 +1,15 @@
 /* Turing Studio: service worker.
    1) Recibe fotos y videos compartidos desde la galería (Web Share Target): Android manda un POST multipart a ./share;
       se guardan en la caché y se abre la app con ?shared.
-   2) Agrega a las páginas los encabezados de aislamiento entre orígenes (COOP same-origin + COEP credentialless).
+   2) Agrega a Studio v2 (v2.html) los encabezados de aislamiento entre orígenes (COOP same-origin + COEP credentialless).
       GitHub Pages no deja configurarlos, y sin ellos la IA en CPU usa un solo núcleo (medido: profundidad 875 ms con
-      1 hilo contra ~320 ms con 4).
+      1 hilo contra ~320 ms con 4). A la v1 (index.html) no se le agregan: carga ONNX Runtime de otra forma y no se probó así.
    3) Guarda la app y las librerías del CDN (versiones fijas) para abrir rápido y funcionar sin conexión.
       Los modelos los guarda la propia app en otra caché ("turing-vision-models"). */
 const SHARE_CACHE = "turing-studio-shared";
-const SHELL = "turing-studio-shell-v2.0.0";
+const SHELL = "turing-studio-shell-v2.0.1";
 const LIBS = "turing-studio-libs-v1";
-const SHELL_FILES = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
+const SHELL_FILES = ["./", "index.html", "fx.js", "v2.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
   "js/app.js", "js/util.js", "js/catalog.js", "js/shaders.js", "js/engine.js", "js/render.js", "js/cpu.js", "js/ml.js", "js/media.js", "js/motion.js", "js/bench.js"];
 
 self.addEventListener("install", e => {
@@ -21,8 +21,9 @@ self.addEventListener("activate", e => e.waitUntil((async () => {
   await self.clients.claim();
 })()));
 
-function isolate(res) {
-  if (!res || res.status === 0 || res.type === "opaque") return res;
+const ISOLATED = /\/v2\.html$/;
+function isolate(req, res) {
+  if (!res || res.status === 0 || res.type === "opaque" || req.destination !== "document" || !ISOLATED.test(new URL(req.url).pathname)) return res;
   const h = new Headers(res.headers);
   h.set("Cross-Origin-Embedder-Policy", "credentialless");
   h.set("Cross-Origin-Opener-Policy", "same-origin");
@@ -34,10 +35,10 @@ async function networkFirst(req) {
   try {
     const res = await fetch(req);
     if (res.ok && res.type === "basic") c.put(req, res.clone()).catch(() => { });
-    return isolate(res);
+    return isolate(req, res);
   } catch (err) {
     const hit = await c.match(req, { ignoreSearch: req.mode === "navigate" }) || (req.mode === "navigate" ? await c.match("index.html") : null);
-    if (hit) return isolate(hit);
+    if (hit) return isolate(req, hit);
     throw err;
   }
 }
