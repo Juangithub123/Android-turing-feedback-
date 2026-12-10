@@ -1,9 +1,10 @@
 // Prueba rápida de las apps en Chromium (Playwright): carga cada página, recorre lo principal de Turing Studio
-// con una foto y un video generados en el navegador, y falla si hay errores de JavaScript.
+// (looks, capas con guías, exportar foto y video, vista previa borrador, cámara simulada) con una foto y un video
+// generados en el navegador, y falla si hay errores de JavaScript.
 //
 // Uso (desde la raíz del repo):
 //   node tools/smoke-test.mjs              → usa los CDN (necesita acceso a cdn.jsdelivr.net)
-//   node tools/smoke-test.mjs --local      → sirve ONNX Runtime y mp4-muxer desde tools/.cache (ver README, "Pruebas")
+//   node tools/smoke-test.mjs --local      → sirve ONNX Runtime, Mediabunny y mp4-muxer desde tools/.cache (ver README, "Pruebas")
 // Las capturas quedan en tools/.cache/shots/.
 import http from "node:http";
 import fs from "node:fs";
@@ -36,32 +37,35 @@ await new Promise(r => server.listen(0, "127.0.0.1", r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
 const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
-const ctx = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2, acceptDownloads: true });
+const ctx = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2, acceptDownloads: true, serviceWorkers: "block", permissions: ["camera", "microphone"] });
 const errors = [];
 const fail = (where, msg) => { errors.push(`${where}: ${msg}`); console.log(`  ✗ ${where}: ${msg}`); };
 await ctx.route("https://fonts.googleapis.com/**", r => r.fulfill({ status: 200, body: "", contentType: "text/css" }));
 if (LOCAL) {
-  const ort = path.join(CACHE, "onnxruntime-web-1.20.1/dist"), mux = path.join(CACHE, "mp4-muxer-5.1.3/build/mp4-muxer.js");
-  if (!fs.existsSync(ort) || !fs.existsSync(mux)) { console.error("Falta tools/.cache: ver README, sección Pruebas."); process.exit(2); }
-  await ctx.route("https://cdn.jsdelivr.net/npm/onnxruntime-web**", r => { const f = path.join(ort, path.basename(new URL(r.request().url()).pathname));
-    r.fulfill({ status: 200, body: fs.readFileSync(f), contentType: f.endsWith(".wasm") ? "application/wasm" : "text/javascript" }); });
-  await ctx.route("https://cdn.jsdelivr.net/npm/mp4-muxer**", r => r.fulfill({ status: 200, body: fs.readFileSync(mux), contentType: "text/javascript" }));
+  const need = ["onnxruntime-web-1.20.1/dist", "onnxruntime-web-1.29.0/dist", "mediabunny-1.66.1/dist/bundles", "mp4-muxer-5.1.3/build/mp4-muxer.js"].map(x => path.join(CACHE, x));
+  if (!need.every(f => fs.existsSync(f))) { console.error("Falta tools/.cache: ver README, sección Pruebas.\n" + need.filter(f => !fs.existsSync(f)).join("\n")); process.exit(2); }
+  // cada app pide su versión: onnxruntime-web@1.20.1 (YOLO, Vision, Studio v1) y @1.29.0 (Studio v2)
+  await ctx.route("https://cdn.jsdelivr.net/npm/onnxruntime-web@*/**", r => { const u = new URL(r.request().url()), ver = u.pathname.match(/@([\d.]+)\//)[1];
+    const f = path.join(CACHE, "onnxruntime-web-" + ver, "dist", path.basename(u.pathname));
+    r.fulfill({ status: 200, body: fs.readFileSync(f), headers: { "content-type": f.endsWith(".wasm") ? "application/wasm" : "text/javascript", "access-control-allow-origin": "*" } }); });
+  await ctx.route("https://cdn.jsdelivr.net/npm/mediabunny@*/**", r => r.fulfill({ status: 200, body: fs.readFileSync(path.join(need[2], path.basename(new URL(r.request().url()).pathname))), headers: { "content-type": "text/javascript", "access-control-allow-origin": "*" } }));
+  await ctx.route("https://cdn.jsdelivr.net/npm/mp4-muxer**", r => r.fulfill({ status: 200, body: fs.readFileSync(need[3]), contentType: "text/javascript" }));
 }
 async function open(where, url) {
   const page = await ctx.newPage();
   page.on("pageerror", e => fail(where, e.message));
-  page.on("console", m => { if (m.type() === "error" && !/GPU stall|favicon|WebGPU/i.test(m.text())) fail(where, "console: " + m.text()); });
+  page.on("console", m => { if (m.type() === "error" && !/GPU stall|favicon|WebGPU|No available adapters/i.test(m.text())) fail(where, "console: " + m.text()); });
   await page.goto(BASE + url);
   return page;
 }
 const step = s => console.log("· " + s);
 
 // --- páginas que solo se cargan ---
-for (const [name, url, ready] of [["Feedback", "/", null], ["YOLO", "/yolo/", () => document.getElementById("load").hidden], ["Vision", "/vision/", null]]) {
+for (const [name, url, ready] of [["Feedback", "/", null], ["YOLO", "/yolo/", () => document.getElementById("load").hidden], ["Vision", "/vision/", null], ["Studio v1", "/studio/v1.html", null]]) {
   step(`${name}: carga`);
   const p = await open(name, url);
   if (ready) await p.waitForFunction(ready, null, { timeout: 120000 }).catch(() => fail(name, "el modelo no terminó de cargar"));
-  await p.waitForTimeout(1500); await p.screenshot({ path: path.join(SHOTS, `${name.toLowerCase()}.png`) }); await p.close();
+  await p.waitForTimeout(1500); await p.screenshot({ path: path.join(SHOTS, `${name.toLowerCase().replace(/ /g, "-")}.png`) }); await p.close();
 }
 
 // --- Studio ---
@@ -85,29 +89,60 @@ await page.setInputFiles("#files", [
   { name: "prueba.jpg", mimeType: "image/jpeg", buffer: Buffer.from(media.img) },
   { name: "prueba.webm", mimeType: "video/webm", buffer: Buffer.from(media.vid) }]);
 await page.waitForTimeout(2500);
+const ok = (cond, msg) => { if (!cond) fail("Studio", msg); };
 const looks = await page.$$eval(".look span", e => e.map(x => x.textContent));
-step(`Studio: ${looks.length} looks (${looks.join(", ")})`);
-for (let i = 1; i <= looks.length; i++) { await page.click(`.look:nth-child(${i})`); await page.waitForTimeout(120); }
+step(`Studio: ${looks.length} looks`);
+for (let i = 1; i <= looks.length; i++) { await page.click(`.look:nth-child(${i})`); await page.waitForTimeout(150); }
 await shot("looks");
-step("Studio: capas y manchas");
+step("Studio: capas (Profundidad como guía → Pixel sorting guiado)");
+await page.click(`.look:nth-child(${looks.indexOf("Sorting de profundidad") + 1})`);
 await page.click(".tab[data-tab=layers]");
-await page.click('[data-on="blobs"]');
-for (const src of ["bright", "dark", "range", "color", "sat", "edges", "motion"]) await page.click(`[data-chips="blobs.src"] .chip[data-v="${src}"]`);
-for (const f of ["invert", "pixel", "tint", "blur", "glitch", "zoom", "spot", "none"]) await page.click(`[data-chips="blobs.fill"] .chip[data-v="${f}"]`);
+await page.waitForFunction(() => /lista|error/.test(document.getElementById("mlstat").textContent), null, { timeout: 180000 }).catch(() => fail("Studio", "la profundidad no terminó de cargar"));
+ok(!/error/.test(await page.textContent("#mlstat")), "error de la IA: " + await page.textContent("#mlstat"));
+const names = () => page.$$eval("#layerList .lrow b", e => e.map(x => x.textContent));
+const before = await names(); step("  capas: " + before.join(" > "));
+ok(before[0] === "Profundidad" && (await page.textContent("#layerList .lrow:nth-child(2) small")).includes("usa Profundidad"), "el sorting no usa la guía de profundidad");
 await shot("layers");
+step("Studio: glitch invisible como guía, duplicar, reordenar, deshacer");
+await page.click("#addLayer"); await page.click(".catitem:has-text('Glitch')");
+await page.click("#layerEditor .chip.guide:has-text('Solo guía')");
+await page.click("#layerEditor [data-a=back]");
+const n0 = (await names()).length;
+await page.click("#layerList .lrow:nth-child(2) .lmain"); await page.click("#layerEditor button:has-text('Duplicar')"); await page.click("#layerEditor [data-a=back]");
+ok((await names()).length === n0 + 1, "duplicar no agregó una capa");
+const b1 = await names(); await page.click("#layerList .lrow:nth-child(3) .up"); const b2 = await names();
+ok(b2[1] === b1[2] && b2[2] === b1[1], "subir no reordenó");
+await page.click("#undoBtn"); ok(JSON.stringify(await names()) === JSON.stringify(b1), "deshacer no volvió atrás");
+await page.click("#redoBtn");
+await shot("layers-edit");
 step("Studio: exportar foto");
-await page.click("#expBtn"); await page.waitForSelector("#result:not([hidden])", { timeout: 60000 });
+await page.click(".strip .thumb:nth-child(1)"); await page.waitForTimeout(800);
+await page.click("#expBtn");
+if (!(await page.isHidden("#choice"))) await page.click("#choiceActs button:nth-child(1)"); // si hay capas animadas, elige Foto
+await page.waitForSelector("#result:not([hidden])", { timeout: 120000 }).catch(() => fail("Studio", "la foto no se exportó"));
 console.log("  " + await page.textContent("#resInfo")); await page.click("#resClose");
-step("Studio: video con estabilizar + hyperlapse 2× + Vigilancia");
+step("Studio: video con look Vigilancia, estabilizar y hyperlapse 2×");
 await page.click(".strip .thumb:nth-child(2)"); await page.waitForTimeout(1500);
 await page.click(".tab[data-tab=looks]"); await page.click(`.look:nth-child(${looks.indexOf("Vigilancia") + 1})`);
-await page.click(".tab[data-tab=motion]"); await page.click('[data-m="stab"]'); await page.click('[data-mchips="speed"] .chip[data-v="2"]');
-const t0 = Date.now();
-await page.click("#expBtn");
+await page.click(".tab[data-tab=video]"); await page.click("#stabSw"); await page.click('#speedChips .chip[data-v="2"]');
+await page.click("#prevDraft");
+await page.waitForSelector("#result:not([hidden])", { timeout: 300000 }).catch(() => fail("Studio", "la vista previa borrador no terminó"));
+console.log("  borrador: " + await page.textContent("#resInfo")); await page.click("#resClose");
+let t0 = Date.now(); await page.click("#expBtn");
 await page.waitForSelector("#result:not([hidden])", { timeout: 600000 }).catch(() => fail("Studio", "la exportación de video no terminó"));
 console.log(`  ${await page.textContent("#resInfo")} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
-await shot("video-result");
+await shot("video-result"); await page.click("#resClose");
+step("Studio: cámara en vivo (simulada): foto y video");
+await page.click("#camBtn"); await page.waitForTimeout(2500); await shot("camera");
+await page.click("#shutter"); await page.waitForSelector("#result:not([hidden])", { timeout: 60000 }).catch(() => fail("Studio", "la foto de la cámara no salió"));
 await page.click("#resClose");
+await page.click("#camRec"); await page.waitForTimeout(1500); await page.click("#camRec");
+await page.waitForSelector("#result:not([hidden])", { timeout: 30000 }).catch(() => fail("Studio", "la grabación de la cámara no salió"));
+console.log("  " + await page.textContent("#resInfo")); await page.click("#resClose"); await page.click("#camExit");
+step("Studio: ajustes");
+await page.click(".tab[data-tab=settings]"); await page.waitForTimeout(800);
+ok((await page.textContent("#devInfo")).includes("WebCodecs"), "falta la información del teléfono");
+await shot("settings");
 
 await browser.close(); server.close();
 console.log(errors.length ? `\n${errors.length} problema(s).` : "\nTodo bien: sin errores.");

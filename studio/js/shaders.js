@@ -1,0 +1,277 @@
+// Shaders GLSL (WebGL2). Convención: todas las texturas guardan la imagen con la fila 0 = arriba, y cada pasada
+// usa uv = gl_FragCoord.xy / uRes sin invertir. Solo la pasada "present" invierte para mostrar en pantalla.
+// Cada efecto define vec4 fx(vec2 uv, vec2 fc); la envoltura aplica mezcla, opacidad y máscara.
+
+export const VS = `#version 300 es
+void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(p*2.0-1.0,0.0,1.0); }`;
+
+const HEAD = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D uIn; uniform vec2 uRes; uniform float uU, uT, uSeed, uFrame;
+out vec4 outColor;
+float luma(vec3 c){ return dot(c,vec3(0.2126,0.7152,0.0722)); }
+float h12(vec2 p){ vec3 q=fract(vec3(p.xyx)*0.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(h12(i),h12(i+vec2(1,0)),f.x),mix(h12(i+vec2(0,1)),h12(i+vec2(1,1)),f.x),f.y); }
+vec3 rgb2hsv(vec3 c){ vec4 K=vec4(0.0,-1.0/3.0,2.0/3.0,-1.0); vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g));
+  vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r)); float d=q.x-min(q.w,q.y); return vec3(abs(q.z+(q.w-q.y)/(6.0*d+1e-10)),d/(q.x+1e-10),q.x); }
+vec3 hsv2rgb(vec3 c){ vec3 p=abs(fract(c.xxx+vec3(1.0,2.0/3.0,1.0/3.0))*6.0-3.0); return c.z*mix(vec3(1.0),clamp(p-1.0,0.0,1.0),c.y); }
+vec3 tex(vec2 uv){ return texture(uIn,uv).rgb; }
+vec3 screen(vec3 a, vec3 b){ return 1.0-(1.0-a)*(1.0-b); }
+`;
+
+// envoltura: mezcla con la entrada según modo, opacidad y máscara (guía, luz propia o nada)
+const WRAP = `
+uniform sampler2D uMaskTex; uniform float uMaskMode, uMaskLo, uMaskHi, uMaskSoft, uMaskInv, uOp, uBlend;
+vec3 blendFn(vec3 b, vec3 s, float mode){ int m=int(mode+0.5);
+  if(m==1) return screen(b,s);
+  if(m==2) return b*s;
+  if(m==3) return mix(2.0*b*s, 1.0-2.0*(1.0-b)*(1.0-s), step(0.5,b));
+  if(m==4) return mix(2.0*b*s+b*b*(1.0-2.0*s), sqrt(max(b,0.0))*(2.0*s-1.0)+2.0*b*(1.0-s), step(0.5,s));
+  if(m==5) return min(b+s,vec3(1.0));
+  if(m==6) return max(b,s);
+  if(m==7) return min(b,s);
+  if(m==8) return abs(b-s);
+  if(m==9){ vec3 hb=rgb2hsv(b), hs=rgb2hsv(s); return hsv2rgb(vec3(hs.x,hs.y,hb.z)); }
+  if(m==10) return clamp(b+(luma(s)-luma(b)),0.0,1.0);
+  return s; }
+float maskAt(vec2 uv){
+  if(uMaskMode<0.5) return 1.0;
+  float v = uMaskMode<1.5 ? luma(texture(uMaskTex,uv).rgb) : luma(texture(uIn,uv).rgb);
+  float s=max(uMaskSoft,0.001);
+  float a = uMaskLo<=0.001 ? 1.0 : smoothstep(uMaskLo-s,uMaskLo+s,v);
+  float b = uMaskHi>=0.999 ? 1.0 : 1.0-smoothstep(uMaskHi-s,uMaskHi+s,v);
+  float m=a*b; return uMaskInv>0.5?1.0-m:m; }
+void main(){ vec2 fc=gl_FragCoord.xy, uv=fc/uRes; vec4 base=texture(uIn,uv); vec4 f=fx(uv,fc);
+  vec3 r=blendFn(base.rgb,clamp(f.rgb,0.0,1.0),uBlend); float m=clamp(uOp*maskAt(uv)*f.a,0.0,1.0);
+  outColor=vec4(mix(base.rgb,r,m),1.0); }`;
+
+// ---------- efectos de una pasada ----------
+const FX = {
+grade: `uniform float u_exp,u_con,u_hi,u_sh,u_wht,u_blk,u_temp,u_tint,u_sat,u_vib,u_fade,u_bw,u_bwf,u_split,u_bal; uniform vec3 u_shCol,u_hiCol;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv);
+  c*=exp2(u_exp);
+  c*=vec3(1.0+u_temp*0.12,1.0-u_tint*0.08,1.0-u_temp*0.14);
+  float l=luma(c);
+  c+=u_sh*0.22*(1.0-smoothstep(0.0,0.55,l));
+  c+=u_hi*0.22*smoothstep(0.45,1.0,l);
+  float bp=u_blk*0.08, wp=1.0-u_wht*0.15; c=(c-bp)/max(0.2,wp-bp);
+  c=clamp(c,0.0,1.4);
+  vec3 s=c*c*(3.0-2.0*c);
+  c=u_con>=0.0?mix(c,s,u_con*1.4):mix(c,vec3(0.5)+(c-0.5)*0.5,-u_con);
+  l=luma(c);
+  if(u_bw>0.5){ int f=int(u_bwf+0.5); vec3 w=f==1?vec3(0.6,0.32,0.08):f==2?vec3(0.45,0.47,0.08):f==3?vec3(0.2,0.65,0.15):f==4?vec3(0.12,0.3,0.58):vec3(0.33,0.47,0.20); c=vec3(dot(c,w)); }
+  else { c=mix(vec3(l),c,1.0+u_sat); vec3 hv=rgb2hsv(clamp(c,0.0,1.0)); c=mix(vec3(luma(c)),c,1.0+u_vib*(1.0-hv.y)); }
+  l=luma(c); float b=u_bal*0.25;
+  c+=(u_shCol-0.5)*u_split*0.35*(1.0-smoothstep(0.0,0.6+b,l));
+  c+=(u_hiCol-0.5)*u_split*0.28*smoothstep(0.4+b,1.0,l);
+  c=c*(1.0-u_fade*0.12)+u_fade*0.09;
+  return vec4(clamp(c,0.0,1.0),1.0); }`,
+
+grain: `uniform float u_amt,u_size,u_rough,u_chroma,u_resp,u_shad,u_anim;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); float sz=max(0.5,u_size*uU);
+  float sd=(u_anim>0.5?uFrame*0.618034:0.0)+uSeed; vec2 p=fc/sz;
+  float n1=vnoise(p+sd*37.0), n2=vnoise(p*2.03+sd*11.0+5.3), n3=vnoise(p*4.1+sd*7.0+9.1);
+  float g=n1-0.5+u_rough*(n2-0.5)*0.9+u_rough*u_rough*(n3-0.5)*0.6;
+  vec3 gc=vec3(g);
+  if(u_chroma>0.0){ vec3 cg=vec3(vnoise(p+sd*13.0+1.7),vnoise(p+sd*17.0+3.1),vnoise(p+sd*19.0+7.7))-0.5; gc=mix(gc,cg,u_chroma); }
+  float l=luma(c), mid=1.0-abs(l-0.5)*2.0;
+  float w=mix(1.0,mid,u_resp)+u_shad*(1.0-smoothstep(0.0,0.35,l))*0.6;
+  return vec4(clamp(c+gc*u_amt*0.35*w,0.0,1.0),1.0); }`,
+
+dispersion: `uniform float u_mode,u_amt,u_ang,u_center,u_steps,u_spec,u_x,u_y;
+vec3 specW(float t){ return clamp(vec3(1.0-abs(t-0.1)*2.6, 1.0-abs(t-0.5)*2.6, 1.0-abs(t-0.9)*2.6),0.0,1.0)+0.02; }
+vec4 fx(vec2 uv, vec2 fc){
+  vec2 dir; float k=1.0;
+  if(u_mode<0.5){ vec2 d=uv-vec2(u_x,u_y); vec2 da=d*vec2(uRes.x/uRes.y,1.0); float r=length(da)/0.7071; k=smoothstep(u_center*0.8,1.0+u_center*0.3,r)+0.15*(1.0-u_center); dir=d; }
+  else { float a=radians(u_ang); dir=vec2(cos(a),sin(a))*0.5; }
+  float amt=u_amt*0.06*k; int n=int(u_steps+0.5); vec3 acc=vec3(0.0), ws=vec3(0.0);
+  for(int i=0;i<16;i++){ if(i>=n) break; float t=n>1?float(i)/float(n-1):0.5;
+    vec3 w=u_spec>0.5?specW(t):(t<0.34?vec3(1,0,0):(t<0.67?vec3(0,1,0):vec3(0,0,1)));
+    acc+=tex(uv+dir*amt*(t-0.5)*2.0)*w; ws+=w; }
+  return vec4(acc/max(ws,vec3(1e-4)),1.0); }`,
+
+vignette: `uniform float u_amt,u_size,u_soft,u_round; uniform vec3 u_col;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); vec2 q=(uv-0.5)*2.0; float asp=uRes.x/uRes.y;
+  // redondez 0: sigue la forma del cuadro; 1: círculo en píxeles
+  q=mix(q,q*vec2(asp,1.0)/max(asp,1.0),u_round);
+  float pw=mix(5.0,2.0,u_round); float d=pow(pow(abs(q.x),pw)+pow(abs(q.y),pw),1.0/pw);
+  float st=0.25+u_size*0.9; float v=smoothstep(st,st+0.05+u_soft*1.1,d);
+  if(u_amt>=0.0) c=mix(c,u_col*mix(1.0,luma(c)*1.5,step(0.01,luma(u_col))),v*u_amt); else c=c+(1.0-c)*v*(-u_amt)*0.8;
+  return vec4(clamp(c,0.0,1.0),1.0); }`,
+
+sharpen: `uniform float u_amt,u_rad,u_thr;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); vec2 e=u_rad*max(uU,0.5)/uRes;
+  vec3 b=(tex(uv+vec2(e.x,0.0))+tex(uv-vec2(e.x,0.0))+tex(uv+vec2(0.0,e.y))+tex(uv-vec2(0.0,e.y)))*0.18
+        +(tex(uv+e)+tex(uv-e)+tex(uv+vec2(e.x,-e.y))+tex(uv+vec2(-e.x,e.y)))*0.07;
+  vec3 d=c-b; float m=smoothstep(u_thr,u_thr*2.0+0.002,abs(luma(d)));
+  return vec4(clamp(c+d*u_amt*1.8*m,0.0,1.0),1.0); }`,
+
+riso: `uniform float u_mode,u_off,u_ang,u_dens,u_half,u_hsize,u_tex; uniform vec3 u_ink1,u_ink2,u_paper;
+float dotScreen(float a,vec2 fc,float ang){ float s=sin(ang),co=cos(ang); vec2 p=mat2(co,-s,s,co)*fc/(u_hsize*uU);
+  float d=length(fract(p)-0.5), r=sqrt(clamp(a,0.0,1.0))*0.72, aa=0.7/(u_hsize*uU); return 1.0-smoothstep(r-aa,r+aa,d); }
+vec4 fx(vec2 uv, vec2 fc){ vec2 off=u_off*uU*vec2(cos(radians(u_ang)),sin(radians(u_ang)))/uRes;
+  if(u_mode<0.5) return vec4(tex(uv+off).r,tex(uv).g,tex(uv-off).b,1.0);
+  float l1=luma(tex(uv)), l2=luma(tex(uv+off));
+  float a1=clamp((0.78-l1)*1.5*u_dens,0.0,1.0), a2=clamp((0.97-l2)*1.05*u_dens,0.0,1.0)*0.85;
+  if(u_half>0.5){ a1=dotScreen(a1,fc,0.26); a2=dotScreen(a2,fc+off*uRes,1.31); }
+  float pn=(vnoise(fc/(2.0*uU))*0.06+vnoise(fc/(40.0*uU))*0.05)*u_tex*2.0;
+  return vec4(u_paper*(1.0-pn*0.5)*mix(vec3(1.0),u_ink1,a1)*mix(vec3(1.0),u_ink2,a2),1.0); }`,
+
+dither: `uniform float u_mode,u_px,u_levels,u_colmode,u_bias; uniform vec3 u_ink1,u_ink2;
+float bayer8(vec2 p){ ivec2 q=ivec2(mod(p,8.0)); int x=q.x, y=q.y, xr=x^y;
+  int v=((xr&1)<<5)|((x&1)<<4)|((xr&2)<<2)|((x&2)<<1)|((xr&4)>>1)|((x&4)>>2); return (float(v)+0.5)/64.0; }
+float bayer4(vec2 p){ ivec2 q=ivec2(mod(p,4.0)); int x=q.x, y=q.y, xr=x^y; int v=((xr&1)<<3)|((x&1)<<2)|(xr&2)|((x&2)>>1); return (float(v)+0.5)/16.0; }
+float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715)))); }
+vec4 fx(vec2 uv, vec2 fc){ float s=max(1.0,u_px*max(uU,0.5)); vec2 cell=floor(fc/s); vec3 c=tex((cell+0.5)*s/uRes);
+  int m=int(u_mode+0.5); float th=m==0?bayer4(cell):m==1?bayer8(cell):m==2?ign(cell):fract(cell.y*0.5+cell.x*0.125);
+  float L=max(u_levels-1.0,1.0);
+  if(u_colmode<0.5){ float l=clamp(luma(c)+u_bias,0.0,1.0); float q=clamp(floor(l*L+th)/L,0.0,1.0); return vec4(mix(u_ink1,u_ink2,q),1.0); }
+  vec3 q=clamp(floor(clamp(c+u_bias,0.0,1.0)*L+th)/L,0.0,1.0); return vec4(q,1.0); }`,
+
+glitch: `uniform float u_amt,u_block,u_shift,u_rgb,u_lines,u_noise,u_post,u_speed,u_seed;
+vec4 fx(vec2 uv, vec2 fc){ float tt=floor(uT*u_speed)+u_seed*13.0; vec2 suv=uv;
+  vec2 b=floor(uv/vec2(u_block*1.6,u_block)); float r=h12(b+tt*1.37);
+  if(r<u_amt*0.55){ suv.x+=(h12(b+tt+3.1)-0.5)*u_shift*0.35; suv.y+=(h12(b+tt+5.7)-0.5)*u_shift*0.04; }
+  float row=floor(fc.y/(2.0*max(uU,0.5))); if(h12(vec2(row,tt))<u_lines*0.18*u_amt) suv.x+=(h12(vec2(row,tt+1.0))-0.5)*0.1*u_lines;
+  vec2 ro=vec2(u_rgb*0.014*u_amt*(0.4+h12(vec2(tt,1.3))),0.0);
+  vec3 c=vec3(tex(suv+ro).r,tex(suv).g,tex(suv-ro).b);
+  float band=step(1.0-u_noise*0.35*u_amt,h12(vec2(floor(fc.y/(7.0*max(uU,0.5))),tt+7.0)));
+  c=mix(c,vec3(h12(fc+tt)),band*0.85);
+  if(u_post>0.0){ float lv=mix(48.0,3.0,u_post); c=floor(c*lv)/lv; }
+  return vec4(c,1.0); }`,
+
+displace: `uniform sampler2D uGuide; uniform float uHasGuide,u_amt,u_ang,u_mode,u_freq;
+vec4 fx(vec2 uv, vec2 fc){ float g=uHasGuide>0.5?luma(texture(uGuide,uv).rgb):luma(tex(uv)); vec2 d=vec2(cos(radians(u_ang)),sin(radians(u_ang)));
+  int m=int(u_mode+0.5); vec2 u2;
+  if(m==0) u2=uv+d*(g-0.5)*u_amt*0.25;
+  else if(m==1) u2=uv+d*sin(g*u_freq*6.2832+uT*2.0)*u_amt*0.03;
+  else u2=uv-d*g*u_amt*0.2;
+  return vec4(tex(clamp(u2,0.0,1.0)),1.0); }`,
+
+// ---------- guías de una pasada (salida en gris) ----------
+g_key: `uniform float u_mode,u_lo,u_hi,u_hue,u_htol,u_soft;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); int m=int(u_mode+0.5); float v, s=max(u_soft,0.001);
+  if(m==1){ vec3 h=rgb2hsv(c); float dh=abs(mod(h.x*360.0-u_hue+540.0,360.0)-180.0); v=(1.0-smoothstep(u_htol*(1.0-s),u_htol*(1.0+s)+1.0,dh))*smoothstep(0.08,0.25,h.y)*smoothstep(0.05,0.15,h.z); }
+  else { float x=m==0?luma(c):rgb2hsv(c).y; v=(u_lo<=0.001?1.0:smoothstep(u_lo-s,u_lo+s,x))*(u_hi>=0.999?1.0:1.0-smoothstep(u_hi-s,u_hi+s,x)); }
+  return vec4(vec3(v),1.0); }`,
+
+g_edges: `uniform float u_gain,u_blur;
+vec4 fx(vec2 uv, vec2 fc){ vec2 e=(1.0+u_blur*4.0)*max(uU,0.5)/uRes;
+  float tl=luma(tex(uv+vec2(-e.x,-e.y))), t=luma(tex(uv+vec2(0,-e.y))), tr=luma(tex(uv+vec2(e.x,-e.y)));
+  float l=luma(tex(uv+vec2(-e.x,0))), r=luma(tex(uv+vec2(e.x,0)));
+  float bl=luma(tex(uv+vec2(-e.x,e.y))), b=luma(tex(uv+vec2(0,e.y))), br=luma(tex(uv+e));
+  float gx=tr+2.0*r+br-tl-2.0*l-bl, gy=bl+2.0*b+br-tl-2.0*t-tr;
+  return vec4(vec3(clamp(length(vec2(gx,gy))*u_gain*0.5,0.0,1.0)),1.0); }`,
+
+g_grad: `uniform float u_type,u_ang,u_x,u_y,u_size,u_soft,u_noise,u_nspeed;
+vec4 fx(vec2 uv, vec2 fc){ vec2 asp=vec2(uRes.x/uRes.y,1.0); vec2 p=(uv-vec2(u_x,u_y))*asp; int t=int(u_type+0.5); float v;
+  float a=radians(u_ang); vec2 n=vec2(cos(a),sin(a));
+  if(t==1){ float d=length(p); v=1.0-smoothstep(u_size*0.8,u_size*0.8+u_soft*0.8+0.001,d); }
+  else if(t==2){ float d=abs(dot(p,vec2(-n.y,n.x))); v=1.0-smoothstep(u_size*0.5,u_size*0.5+u_soft*0.6+0.001,d); }
+  else { float d=dot(p,n); v=smoothstep(-u_soft*0.5-0.001,u_soft*0.5+0.001,d-(u_size-0.5)*0.0); }
+  if(u_noise>0.0){ float nz=vnoise(uv*vec2(uRes.x/uRes.y,1.0)*4.0+vec2(uT*u_nspeed,uT*u_nspeed*0.7))*0.66+vnoise(uv*13.0+uT*u_nspeed*1.3)*0.34; v=clamp(v+(nz-0.5)*u_noise*1.4,0.0,1.0); }
+  return vec4(vec3(v),1.0); }`,
+};
+
+// ---------- pasadas internas ----------
+const INTERNAL = {
+// encuadre: toma el original con centro, escala y giro (y espejo para la cámara frontal)
+view: `uniform sampler2D uSrc; uniform vec2 uSrcSize, uCenter; uniform float uK, uAng, uMirror;
+void main(){ vec2 o=gl_FragCoord.xy-uRes*0.5; float c=cos(uAng), s=sin(uAng); vec2 d=o/uK;
+  vec2 p=uCenter+vec2(c*d.x-s*d.y, s*d.x+c*d.y); if(uMirror>0.5) p.x=uSrcSize.x-p.x; vec2 suv=p/uSrcSize;
+  outColor=(suv.x<0.0||suv.y<0.0||suv.x>1.0||suv.y>1.0)?vec4(0,0,0,1):vec4(texture(uSrc,suv).rgb,1.0); }`,
+// promedio progresivo (mezcla de cuadros del hyperlapse)
+accum: `uniform sampler2D uA; uniform float uW; void main(){ vec2 uv=gl_FragCoord.xy/uRes; outColor=vec4(mix(texture(uA,uv).rgb,texture(uIn,uv).rgb,uW),1.0); }`,
+present: `void main(){ vec2 uv=gl_FragCoord.xy/uRes; outColor=vec4(texture(uIn,vec2(uv.x,1.0-uv.y)).rgb,1.0); }`,
+copy: `void main(){ outColor=texture(uIn,gl_FragCoord.xy/uRes); }`,
+solid: `uniform vec4 uC; void main(){ outColor=uC; }`,
+// filtro dual de Kawase: bajar y subir
+down: `uniform vec2 uHalf; void main(){ vec2 uv=gl_FragCoord.xy/uRes;
+  vec3 s=tex(uv)*4.0+tex(uv-uHalf)+tex(uv+uHalf)+tex(uv+vec2(uHalf.x,-uHalf.y))+tex(uv-vec2(uHalf.x,-uHalf.y)); outColor=vec4(s/8.0,1.0); }`,
+up: `uniform vec2 uHalf; uniform sampler2D uA; uniform float uHasA, uAddW;
+void main(){ vec2 uv=gl_FragCoord.xy/uRes;
+  vec3 s=tex(uv+vec2(-uHalf.x*2.0,0.0))+tex(uv+vec2(-uHalf.x,uHalf.y))*2.0+tex(uv+vec2(0.0,uHalf.y*2.0))+tex(uv+vec2(uHalf.x,uHalf.y))*2.0
+        +tex(uv+vec2(uHalf.x*2.0,0.0))+tex(uv+vec2(uHalf.x,-uHalf.y))*2.0+tex(uv+vec2(0.0,-uHalf.y*2.0))+tex(uv+vec2(-uHalf.x,-uHalf.y))*2.0;
+  vec3 r=s/12.0; if(uHasA>0.5) r+=texture(uA,uv).rgb*uAddW; outColor=vec4(r,1.0); }`,
+// paso alto suave: lo que supera el umbral (con rodilla), en color o en gris
+bright: `uniform float uThr, uKnee, uGray, uSat;
+void main(){ vec2 uv=gl_FragCoord.xy/uRes; vec3 c=tex(uv); float l=max(max(c.r,c.g),c.b);
+  float k=max(uKnee,1e-4); float soft=clamp(l-uThr+k,0.0,2.0*k); soft=soft*soft/(4.0*k);
+  float w=max(soft,l-uThr)/max(l,1e-4); vec3 o=c*w; if(uGray>0.5) o=vec3(luma(o)); else o=mix(vec3(luma(o)),o,uSat);
+  outColor=vec4(o,1.0); }`,
+// desenfoque direccional o radial
+blurdir: `uniform float uMode, uLen, uAng; uniform vec2 uC;
+void main(){ vec2 uv=gl_FragCoord.xy/uRes; vec3 acc=vec3(0.0);
+  vec2 d = uMode<1.5 ? vec2(cos(uAng),sin(uAng))*uLen*vec2(uRes.y/uRes.x,1.0) : (uv-uC)*uLen*2.0;
+  for(int i=0;i<24;i++){ float t=float(i)/23.0-0.5; acc+=tex(uv+d*t); } outColor=vec4(acc/24.0,1.0); }`,
+// estría anamórfica: desenfoque horizontal largo
+streak: `uniform float uStep; void main(){ vec2 uv=gl_FragCoord.xy/uRes; vec3 a=vec3(0.0); float ws=0.0;
+  for(int i=-6;i<=6;i++){ float w=exp(-float(i*i)/18.0); a+=tex(uv+vec2(float(i)*uStep/uRes.x,0.0))*w; ws+=w; } outColor=vec4(a/ws,1.0); }`,
+// fantasmas y halo del destello (método de pantalla)
+ghosts: `uniform float uGhosts, uSpacing, uHalo, uHaloR, uChroma;
+vec3 chromaS(vec2 uv, vec2 dir, float d){ return vec3(texture(uIn,uv+dir*d).r, texture(uIn,uv).g, texture(uIn,uv-dir*d).b); }
+void main(){ vec2 uv=gl_FragCoord.xy/uRes; vec2 tuv=1.0-uv; vec2 gv=(vec2(0.5)-tuv)*uSpacing; vec2 dn=normalize(gv+1e-5); float cd=uChroma*0.012;
+  vec3 r=vec3(0.0);
+  for(int i=0;i<8;i++){ if(float(i)>=uGhosts) break; vec2 o=fract(tuv+gv*float(i)); float w=pow(max(1.0-length(vec2(0.5)-o)/0.7071,0.0),10.0); r+=chromaS(o,dn,cd)*w; }
+  vec2 hv=dn*uHaloR; vec2 ho=fract(tuv+hv); float hw=pow(max(1.0-length(vec2(0.5)-ho)/0.7071,0.0),5.0); r+=chromaS(ho,dn,cd*2.0)*hw*uHalo;
+  outColor=vec4(r,1.0); }`,
+};
+
+// composición de efectos de varias pasadas (uA = resultado desenfocado / destello, uB = extra)
+const COMP = {
+halation: `uniform sampler2D uA; uniform float u_amt,u_thr,u_ring,u_sat; uniform vec3 u_col;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); float h=luma(texture(uA,uv).rgb); float core=smoothstep(u_thr,1.0,max(max(c.r,c.g),c.b));
+  float hv=max(h*(1.0-u_ring*core),0.0); vec3 hc=mix(vec3(luma(u_col)),u_col,u_sat);
+  return vec4(screen(c,hc*hv*u_amt*2.2),1.0); }`,
+glow: `uniform sampler2D uA; uniform float u_mode,u_amt,u_sat; uniform vec3 u_tint;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); vec3 b=texture(uA,uv).rgb; b=mix(vec3(luma(b)),b,u_sat)*u_tint; int m=int(u_mode+0.5);
+  if(m==0) c=screen(c,b*u_amt*1.4);
+  else if(m==1){ c=mix(c,max(c,b),u_amt*0.55); c=screen(c,b*b*u_amt*0.5); }
+  else c=mix(c,b*1.05+0.06*u_tint,u_amt*0.5);
+  return vec4(clamp(c,0.0,1.0),1.0); }`,
+blur: `uniform sampler2D uA; vec4 fx(vec2 uv, vec2 fc){ return vec4(texture(uA,uv).rgb,1.0); }`,
+flare: `uniform sampler2D uA, uB; uniform float u_amt,u_streak; uniform vec3 u_scol;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); vec3 f=texture(uA,uv).rgb*u_amt*1.5+texture(uB,uv).rgb*u_scol*u_streak*u_amt*2.5; return vec4(screen(c,f),1.0); }`,
+// destello procedural desde un punto
+flarePoint: `uniform float u_x,u_y,u_amt,u_ghosts,u_spacing,u_gsize,u_halo,u_haloR,u_streak,u_slen,u_chroma,u_rays; uniform vec3 u_scol;
+vec3 spec(float t){ return clamp(vec3(1.0-abs(t-0.15)*2.5,1.0-abs(t-0.5)*2.5,1.0-abs(t-0.85)*2.5),0.0,1.0); }
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); float asp=uRes.x/uRes.y; vec2 L=vec2(u_x,u_y); vec2 p=(uv-L)*vec2(asp,1.0); float r=length(p);
+  vec3 f=vec3(1.0,0.95,0.85)*(exp(-r*18.0)*1.2+exp(-r*5.0)*0.25);
+  f+=u_scol*exp(-abs(p.y)*90.0)*exp(-abs(p.x)/(u_slen*0.9+0.05))*u_streak*1.4;
+  if(u_rays>0.5){ float an=atan(p.y,p.x); f+=vec3(1.0,0.9,0.8)*pow(abs(cos(an*u_rays*0.5)),60.0)*exp(-r*3.5)*0.7; }
+  vec2 axis=vec2(0.5)-L;
+  for(int i=0;i<8;i++){ if(float(i)>=u_ghosts) break; float fi=float(i); float s=-0.4+fi*u_spacing*0.55+h12(vec2(fi,3.0))*0.2;
+    vec2 gc=L+axis*2.0*s; float gr=u_gsize*(0.03+0.12*h12(vec2(fi,7.0))); float d=length((uv-gc)*vec2(asp,1.0));
+    float ring=smoothstep(gr,gr*0.75,d)*(0.35+0.65*smoothstep(gr*0.5,gr,d));
+    vec3 gcol=mix(vec3(0.6,0.75,1.0),spec(fract(fi*0.37+0.2)),u_chroma); f+=gcol*ring*0.35; }
+  float hd=abs(length((uv-vec2(0.5))*vec2(asp,1.0))-u_haloR*0.6); f+=spec(clamp(hd*12.0,0.0,1.0))*smoothstep(0.03,0.0,hd)*u_halo*0.25*u_chroma+vec3(0.8)*smoothstep(0.02,0.0,hd)*u_halo*0.1;
+  return vec4(screen(c,f*u_amt),1.0); }`,
+echo: `uniform sampler2D uA; uniform float uHasA,u_decay,u_mode,u_zoom,u_rot,u_dx,u_dy,u_hue;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); if(uHasA<0.5) return vec4(c,1.0);
+  vec2 q=uv-0.5; q.x*=uRes.x/uRes.y; float a=radians(-u_rot); q=mat2(cos(a),-sin(a),sin(a),cos(a))*q/(1.0+u_zoom); q.x/=uRes.x/uRes.y;
+  vec2 pu=q+0.5-vec2(u_dx,u_dy); vec3 pr=(pu.x<0.0||pu.y<0.0||pu.x>1.0||pu.y>1.0)?vec3(0.0):texture(uA,pu).rgb;
+  if(u_hue!=0.0){ vec3 h=rgb2hsv(pr); h.x=fract(h.x+u_hue/360.0); pr=hsv2rgb(h); }
+  int m=int(u_mode+0.5); vec3 r;
+  if(m==0) r=mix(c,pr,u_decay); else if(m==1) r=max(c,pr*u_decay); else if(m==2) r=min(c,pr+(1.0-u_decay)); else r=abs(c-pr*u_decay);
+  return vec4(r,1.0); }`,
+g_motion: `uniform sampler2D uA, uB; uniform float uHasA,u_gain,u_memory;
+vec4 fx(vec2 uv, vec2 fc){ float cur=luma(tex(uv)); float prev=uHasA>0.5?luma(texture(uA,uv).rgb):cur; float acc=uHasA>0.5?texture(uB,uv).r:0.0;
+  float d=clamp(abs(cur-prev)*u_gain,0.0,1.0); return vec4(vec3(max(d,acc*u_memory)),1.0); }`,
+// mapas de la IA (profundidad, segmentación): remapeo de rango y curva
+g_map: `uniform sampler2D uA; uniform vec4 uXf; uniform float u_lo,u_hi,u_gamma,u_inv,uMode,u_soft,u_grow;
+vec4 fx(vec2 uv, vec2 fc){ vec2 m=uv*uXf.xy+uXf.zw; float v=texture(uA,m).r;
+  if(uMode<0.5){ if(u_inv>0.5) v=1.0-v; v=clamp((v-u_lo)/max(u_hi-u_lo,1e-3),0.0,1.0); v=pow(v,u_gamma); }
+  else { float s=0.02+u_soft*0.35, c=0.5-u_grow*0.4; v=smoothstep(c-s,c+s,v); }
+  return vec4(vec3(v),1.0); }`,
+// superposiciones dibujadas en 2D y resultados de la CPU
+over: `uniform sampler2D uA; vec4 fx(vec2 uv, vec2 fc){ return texture(uA,uv); }`,
+};
+
+export function fxSource(name) {
+  if (FX[name]) return HEAD + FX[name] + WRAP;
+  if (COMP[name]) return HEAD + COMP[name] + WRAP;
+  if (INTERNAL[name]) return HEAD + INTERNAL[name];
+  throw new Error("shader desconocido: " + name);
+}
+export const hasFx = name => !!(FX[name] || COMP[name]);
