@@ -13,7 +13,7 @@ export const LIGHTCOLS = [["white", "Blanco", "#ffffff"], ["warm", "Cálido", "#
 export const STREAKCOLS = [["blue", "Azul", "#5a8cff"], ["amber", "Ámbar", "#ffb547"], ["white", "Blanco", "#ffffff"], ["teal", "Turquesa", "#4fe0d0"]];
 export const BLENDS = [["normal", "Normal"], ["screen", "Trama"], ["multiply", "Multiplicar"], ["overlay", "Superponer"], ["soft", "Luz suave"], ["add", "Sumar"], ["lighten", "Aclarar"], ["darken", "Oscurecer"], ["difference", "Diferencia"], ["color", "Color"], ["luminosity", "Luminosidad"]];
 
-export const CATS = [["color", "Color"], ["film", "Película y óptica"], ["print", "Impresión"], ["glitch", "Glitch y sorting"], ["time", "Tiempo"], ["over", "Superposición"], ["guide", "Guías"]];
+export const CATS = [["color", "Color"], ["film", "Película y óptica"], ["print", "Impresión"], ["glitch", "Glitch y sorting"], ["time", "Tiempo"], ["depth", "Profundidad"], ["over", "Superposición"], ["guide", "Guías"]];
 
 // Tipos de parámetro: r = deslizador, c = chips, s = interruptor, x = texto, g = elegir guía.
 // when: "k" (verdadero), "k=v", "k!v", "k>n", "a=v1|v2"; varias condiciones separadas por "&".
@@ -123,7 +123,8 @@ export const DEFS = {
     R("dx", "Corrimiento X", -0.02, 0.02, 0, 0.001, "pm3"), R("dy", "Corrimiento Y", -0.02, 0.02, 0, 0.001, "pm3"), R("hue", "Corrimiento de tono", -30, 30, 0, 0.5, "deg")] },
 
   clones: { name: "Clones", cat: "time", kind: "ml", cost: 5, time: true, video: true, desc: "copias del sujeto con desfase de tiempo (solo video)", params: [
-    C("target", "Qué clonar", [["person", "Personas"], ["largest", "El objeto más grande"], ["all", "Todo lo detectado"]], "person"),
+    C("target", "Qué clonar", [["person", "Personas"], ["largest", "El objeto más grande"], ["all", "Todo lo detectado"], ["pick", "Elegidos en el editor"]], "person"),
+    R("conf", "Confianza mínima", 0.1, 0.8, 0.35, 0.01, "pct"), C("res", "Detalle de la detección", [["320", "Rápido"], ["480", "Normal"], ["640", "Fino"]], "480"),
     R("n", "Copias", 1, 10, 5, 1, "int"), R("delay", "Desfase", 1, 20, 8, 1, "fr"), R("opac", "Opacidad", 0.1, 1, 0.75),
     R("tintAmt", "Color", 0, 1, 0), C("pal", "Colores de las copias", [["none", "Sin color"], ["inks", "Tintas riso"], ["amber", "Ámbar"], ["rainbow", "Arcoíris"]], "inks"),
     C("ink1", "Tinta 1", INKS, "blue", { when: "pal=inks" }), C("ink2", "Tinta 2", INKS, "pink", { when: "pal=inks" }),
@@ -131,6 +132,35 @@ export const DEFS = {
     C("cblend", "Mezcla de copias", [["normal", "Normal"], ["multiply", "Multiplicar"], ["screen", "Trama"], ["difference", "Diferencia"]], "normal"),
     S("fade", "Desvanecer", true), S("behind", "Original adelante", true)] },
 
+  slitscan: { name: "Slit-scan", cat: "time", kind: "multi", cost: 1.5, time: true, desc: "cada franja de la imagen muestra otro momento (video, cámara)", params: [
+    C("mode", "Modo", [["map", "Barrido"], ["slit", "Rendija"]], "map", { hint: "Rendija: una sola línea del video, desplegada en el tiempo" }),
+    C("axis", "Eje", [["v", "Vertical"], ["h", "Horizontal"], ["diag", "Diagonal"], ["radial", "Radial"]], "v"),
+    R("dur", "Duración", 0.1, 6, 1.2, 0.05, "sec"), R("bands", "Franjas", 0, 48, 0, 1, "bands"), S("inv", "Invertir"),
+    R("pos", "Posición de la rendija", 0, 1, 0.5, 0.01, "pct", { when: "mode=slit" })] },
+  tdisp: { name: "Tiempo por guía", cat: "time", kind: "multi", cost: 1.5, time: true, desc: "cada zona muestra otro momento según una guía, la luz o ruido", params: [
+    C("by", "Atrasar según", [["guide", "La guía"], ["dark", "Lo oscuro"], ["light", "Lo claro"], ["noise", "Ruido"]], "dark"),
+    G("g", "Guía", { when: "by=guide", hint: "con Profundidad, lo lejano llega más tarde" }),
+    R("dur", "Atraso máximo", 0.1, 6, 1.2, 0.05, "sec"), R("bands", "Franjas", 0, 48, 0, 1, "bands"), S("inv", "Invertir")] },
+  onlymove: { name: "Solo lo que se mueve", cat: "time", kind: "multi", cost: 2, time: true, desc: "deja ver solo lo que se mueve y acumula su recorrido", params: [
+    C("view", "Mostrar", [["accum", "Acumulado"], ["mask", "Máscara"], ["now", "Solo ahora"]], "accum"),
+    C("bg", "Fondo", [["black", "Negro"], ["white", "Blanco"], ["video", "Video"], ["still", "Quieto (fondo limpio)"]], "black"),
+    C("col", "Color de la máscara", HUDCOLS, "cream", { when: "view=mask" }),
+    H("Detección"), C("ref", "Comparar con", [["ago", "Hace un momento"], ["bg", "Fondo aprendido"], ["first", "Primer cuadro"]], "ago"),
+    R("cmp", "Cuánto antes", 0.05, 2, 0.15, 0.01, "sec", { when: "ref!first" }), S("hole", "No contar el fondo que queda al descubierto", true, { when: "ref=ago" }),
+    R("thr", "Umbral", 0.02, 0.5, 0.1), R("soft", "Suavidad", 0, 0.5, 0.1), R("clean", "Limpieza", 0, 3, 1, 0.1, "x"), R("grow", "Agrandar", 0, 6, 0, 0.1, "x"),
+    H("Memoria"), R("fade", "Memoria", 0.1, 10, 1, 0.05, "sec", { when: "inf!true" }), S("inf", "Memoria infinita"),
+    C("mix", "Al superponerse", [["normal", "Lo último"], ["light", "Lo más claro"], ["dark", "Lo más oscuro"]], "normal")] },
+  trails: { name: "Estelas", cat: "time", kind: "multi", cost: 1.5, time: true, desc: "larga exposición, estelas de luz o de movimiento", params: [
+    C("mode", "Tipo", [["move", "De movimiento"], ["long", "Larga exposición"], ["light", "Estelas de luz"], ["max", "Lo claro"], ["min", "Lo oscuro"]], "long"),
+    R("dur", "Duración", 0.1, 8, 1.5, 0.05, "sec", { when: "inf!true" }), S("inf", "Infinita (todo lo visto)"),
+    R("thr", "Umbral de luz", 0.3, 1, 0.7, 0.01, null, { when: "mode=light" }), R("gain", "Brillo", 0.5, 3, 1, 0.01, "x"), R("amt", "Cantidad", 0, 1, 1)] },
+  depthfx: { name: "Efectos de profundidad", cat: "depth", kind: "multi", cost: 1, desc: "niebla, foco, curvas de nivel, mapa, recorte, relieve o escáner sobre una guía de Profundidad", params: [
+    G("g", "Guía de profundidad", { hint: "agregá arriba una guía Profundidad y elegila acá" }),
+    C("fx", "Efecto", [["fog", "Niebla"], ["focus", "Foco"], ["lines", "Curvas de nivel"], ["map", "Mapa de color"], ["cut", "Recorte"], ["relief", "Relieve"], ["scan", "Escáner"]], "fog"),
+    R("amt", "Intensidad", 0, 1, 0.85), R("focus", "Distancia", 0, 1, 0.5, 0.01, "pct", { when: "fx=fog|focus|cut|scan" }), R("range", "Rango", 0, 1, 0.5),
+    R("lines", "Líneas", 2, 64, 16, 1, "int", { when: "fx=lines" }), R("speed", "Velocidad", 0, 2, 0, 0.01, "hz", { when: "fx=lines|relief|scan" }),
+    C("pal", "Paleta", [["inferno", "Inferno"], ["turbo", "Turbo"], ["viridis", "Viridis"], ["magma", "Magma"], ["plasma", "Plasma"], ["gray", "Grises"]], "inferno", { when: "fx=lines|map|scan" }),
+    C("col", "Color", HUDCOLS, "cream", { when: "fx=fog|cut" })] },
   blobs: { name: "Manchas", cat: "over", kind: "overlay", cost: 2, desc: "detecta y sigue manchas: movimiento, luz, color, bordes o una guía", params: [
     C("src", "Qué detectar", [["motion", "Movimiento"], ["bright", "Luces"], ["dark", "Sombras"], ["range", "Rango de luz"], ["color", "Color"], ["sat", "Saturación"], ["edges", "Bordes"], ["guide", "Guía"]], "motion"),
     G("g", "Guía", { when: "src=guide" }),
@@ -236,6 +266,13 @@ export const LOOKS = [
   ["Cronos", () => [L("clones", { n: 5, delay: 9, opac: 0.75, tintAmt: 0, pal: "none" }), L("grade", { bw: true, con: 0.35, fade: 0.1, sh: -0.1 }), L("glow", { mode: "mist", amt: 0.25 }), L("vignette", { amt: 0.4 }), L("grain", { amt: 0.5, size: 1.9 }),
     L("hud", { date: false, gps: false, corners: false, pos: "br", col: "cream" })]],
   ["Cronos riso", () => [L("clones", { n: 5, delay: 8, opac: 0.85, tintAmt: 0.75, pal: "inks", cblend: "multiply" }), L("grade", { con: 0.15, sat: -0.2, fade: 0.15 }), L("riso", { mode: "rgb", off: 4, ang: 200 }), L("vignette", { amt: 0.2 }), L("grain", { amt: 0.35, size: 1.7 })]],
+  ["Slit-scan", () => [L("slitscan", { dur: 1.2 }), L("grade", { con: 0.12, sat: 0.05 }), L("grain", { amt: 0.15, size: 1.3 })]],
+  ["Tiempo profundo", () => { const d = L("g_depth", {}); return [d, L("tdisp", { by: "guide", g: d.id, dur: 1.5 }), L("grade", { con: 0.1, fade: 0.08 }), L("halation", { amt: 0.17 }), L("grain", { amt: 0.2, size: 1.5 })]; }],
+  ["Solo lo que se mueve", () => [L("onlymove", { fade: 1.2 }), L("grade", { con: 0.2 }), L("grain", { amt: 0.25, size: 1.5 })]],
+  ["Larga exposición", () => [L("trails", { mode: "long", dur: 1.5 }), L("grade", { con: 0.12 }), L("grain", { amt: 0.15, size: 1.3 })]],
+  ["Estelas de luz", () => [L("grade", { con: 0.2, exp: -0.2 }), L("trails", { mode: "light", dur: 3, gain: 1.2 }), L("halation", { amt: 0.38 }), L("glow", { mode: "mist", amt: 0.18 }), L("grain", { amt: 0.2, size: 1.4 })]],
+  ["Derretido", () => [L("grade", { con: 0.15 }), L("pixelsort", { ang: 90, anim: "melt", aspeed: 0.3, aamt: 0.5 }), L("grain", { amt: 0.15, size: 1.2 })]],
+  ["Curvas de nivel", () => { const d = L("g_depth", {}); return [d, L("depthfx", { g: d.id, fx: "lines", lines: 18, speed: 0.25, pal: "turbo", amt: 0.6 }), L("grain", { amt: 0.15 })]; }],
   ["Riso ámbar", () => [L("grade", { con: 0.25 }), L("riso", { mode: "duo", off: 5, ang: 60, ink1: "black", ink2: "amber", half: true, hsize: 6 }), L("grain", { amt: 0.2, size: 1.4 })]],
   ["Sorting de profundidad", () => { const d = L("g_depth", { lo: 0.15, hi: 0.85, gamma: 1.2 }); return [d, L("pixelsort", { ang: 90, span: "thr", lo: 0, hi: 0.45, g: d.id, gUse: "both", anim: "breath", aspeed: 0.25, aamt: 0.3 }), L("grade", { con: 0.18, sat: -0.15, fade: 0.1 }), L("grain", { amt: 0.25 })]; }],
   ["Glitch fantasma", () => { const g = L("glitch", { amt: 0.8, block: 0.05, shift: 0.6, speed: 6 }, { out: "guide", name: "Glitch invisible" }); return [g, L("pixelsort", { ang: 0, span: "thr", lo: 0.45, hi: 1, len: 0.35, g: g.id, gUse: "cuts", anim: "drift", aspeed: 0.3 }), L("grade", { con: 0.2, sat: -0.3, temp: -0.1 }), L("dispersion", { amt: 0.25 }), L("grain", { amt: 0.3 })]; }],
@@ -259,5 +296,14 @@ export function migrateV1Look(old) {
     if (f.vig > 0) out.push(L("vignette", { amt: f.vig }));
     if (f.grain > 0) out.push(L("grain", { amt: f.grain, size: f.gsize })); }
   if (old.hud && old.hud.on) { const h = { ...old.hud }; delete h.on; out.push(L("hud", h)); }
+  // efectos de tiempo y profundidad de la versión anterior (sin sus máscaras propias)
+  let dep = null; const depth = () => dep || (out.unshift(dep = L("g_depth", {})), dep);
+  if (old.motion && old.motion.on) { const m = { ...old.motion }; delete m.on; out.unshift(L("onlymove", m)); }
+  if (old.slit && old.slit.on) out.unshift(L("slitscan", { mode: old.slit.mode, axis: old.slit.axis, inv: old.slit.inv, dur: old.slit.dur, bands: old.slit.bands, pos: old.slit.pos }));
+  if (old.tdisp && old.tdisp.on) { const e = old.tdisp, near = e.by === "near", byGuide = e.by === "far" || near;
+    const t = L("tdisp", { by: byGuide ? "guide" : e.by === "light" ? "light" : e.by === "noise" ? "noise" : "dark", inv: near, dur: e.dur, bands: e.bands }); if (byGuide) t.p.g = depth().id; out.splice(dep ? 1 : 0, 0, t); }
+  if (old.trails && old.trails.on) { const r = old.trails; out.push(L("trails", { mode: r.mode, dur: r.dur, inf: r.inf, thr: r.thr, gain: r.gain, amt: r.amt })); }
+  if (old.depth && old.depth.on) { const D = { ...old.depth }; delete D.on; delete D.res; const g = depth(); out.push(L("depthfx", { ...D, g: g.id })); }
+  if (old.sort && old.sort.on) out.push(L("pixelsort", { ang: old.sort.dir === "right" || old.sort.dir === "left" ? 0 : 90, rev: old.sort.dir === "up" || old.sort.dir === "left" }));
   return out;
 }

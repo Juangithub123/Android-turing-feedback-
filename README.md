@@ -4,7 +4,7 @@ Apps web para procesar fotos y videos en el teléfono con una estética propia (
 
 | App | Carpeta | Link | Qué hace |
 |---|---|---|---|
-| **Turing Studio** (la principal) | [`studio/`](studio/) | [abrir](https://juangithub123.github.io/Android-turing-feedback-/studio/) | Looks para fotos y videos ya sacados, formatos de Instagram, clones con desfase de tiempo, manchas, seguimiento de punto, estabilización, hyperlapse. Se instala (PWA) y recibe archivos desde **Compartir**. **Studio v2** (en prueba, [`studio/v2.html`](https://juangithub123.github.io/Android-turing-feedback-/studio/v2.html)): capas reordenables con guías, máscaras y animación, cámara en vivo con efectos, exportación más rápida. |
+| **Turing Studio** (la principal) | [`studio/`](studio/) | [abrir](https://juangithub123.github.io/Android-turing-feedback-/studio/) | Capas reordenables con guías, máscaras y animación; looks para fotos y videos, formatos de Instagram, clones con desfase de tiempo (con editor para elegir qué se clona), manchas, seguimiento de punto con editor, clavado al centro, estabilización, hyperlapse, slit-scan, estelas y efectos de profundidad; cámara en vivo. Se instala (PWA) y recibe archivos desde **Compartir**. La versión anterior sigue en [`studio/v1.html`](https://juangithub123.github.io/Android-turing-feedback-/studio/v1.html). |
 | Turing YOLO | [`yolo/`](yolo/) | [abrir](https://juangithub123.github.io/Android-turing-feedback-/yolo/) | Detección de objetos en tiempo real con recuadros, uniones y estilos HUD. |
 | Turing Vision | [`vision/`](vision/) | [abrir](https://juangithub123.github.io/Android-turing-feedback-/vision/) | Segmentación y mapa de profundidad en tiempo real. |
 | Turing Feedback | [`index.html`](index.html) | [abrir](https://juangithub123.github.io/Android-turing-feedback-/) | La app original: feedback generativo (reacción-difusión, caleidoscopio). |
@@ -19,10 +19,9 @@ Cada carpeta tiene su propio README de uso (qué hace cada control). Este archiv
 - Los caminos estéticos elegidos: **1 · visión de máquina / archivo**, **3 · cronofotografía**, **4 · analógico intervenido**, con el **desfase de tintas** del riso.
 - El usuario saca fotos y videos con la cámara normal y los procesa después. El tiempo real solo importa como vista previa. La exportación de video es cuadro por cuadro y puede tardar lo que necesite.
 - Todo lo de este README está unido en `main`. **GitHub Pages hoy publica la rama `claude/yolo-overlay-web-app-uztf7r`**, no `main`: después de unir, hay que llevar esa rama al mismo commit (o cambiar la rama en Settings → Pages).
-- Studio ya se usa en un Android real y funciona bien. Los editores de punto y de objetos (los más nuevos) todavía se probaron solo en Chromium sin GPU (ver [Pruebas](#pruebas)).
-- **Studio v2** (`studio/v2.html` + `studio/js/`, diciembre 2026) se armó en paralelo a los editores de punto y de objetos y a los efectos de tiempo de la v1, así que convive con la v1 en vez de reemplazarla: pila de capas como Photoshop (guías, máscaras, mezcla, animación de parámetros), exportación con Mediabunny, vista previa adaptativa, cámara en vivo, medición del teléfono y service worker con IA multinúcleo y uso sin conexión. Le faltan los editores de punto y de objetos, el clavado al centro con zoom y relleno, y slit-scan, estelas y desplazamiento temporal. Cuando los tenga, puede pasar a ser `index.html`.
+- **Studio v2 es ahora la principal** (`studio/index.html` + `studio/js/`, diciembre 2026): pila de capas como Photoshop (guías, máscaras, mezcla, animación de parámetros), exportación con Mediabunny, vista previa adaptativa, cámara en vivo, medición del teléfono y service worker con IA multinúcleo y uso sin conexión. Se le pasaron los editores de punto y de objetos de la v1, el clavado al centro con zoom y relleno, y los efectos de tiempo y de profundidad (como capas). **La v1 quedó en `studio/v1.html`** por las dudas: guarda sus cosas con sus propias claves y no se tocó salvo el enlace a la versión nueva. La v1 ya se usó en un Android real; la v2 con los editores se probó en Chromium sin GPU (ver [Pruebas](#pruebas)).
 - **Profundidad que "cargaba pero nunca se procesaba"** en un teléfono potente: crear dos sesiones de ONNX Runtime a la vez falla ("multiple calls to initWasm"), y si WebGPU no responde en la primera inferencia la profundidad queda esperando para siempre. Arreglado en Studio v1, v2 y Vision: sesiones en serie, inferencia de prueba con límite de tiempo y paso a la CPU (recordado en `turing-studio-ep-v1`).
-- **Pendiente con el teléfono en la mano:** abrir `v2.html`, correr **Ajustes → Medir este teléfono** en varios teléfonos y pegar los resultados (sirven para ajustar los valores por defecto).
+- **Pendiente con el teléfono en la mano:** abrir Studio, correr **Ajustes → Medir este teléfono** en varios teléfonos y pegar los resultados (sirven para ajustar los valores por defecto).
 
 ---
 
@@ -53,9 +52,9 @@ yolo/yolo11n.onnx       detección, 11 MB
 vision/index.html       Turing Vision
 vision/yolo11n-seg.onnx segmentación, 12 MB (también lo usa Studio para los clones)
 vision/depth-anything-v2-small-q8.onnx   profundidad, 27 MB
-studio/index.html       Turing Studio (v1, la que se usa)
+studio/index.html       Turing Studio (v2, la que se usa): HTML y CSS; el código está en studio/js/
+studio/v1.html          Turing Studio v1 (versión anterior, una sola página)
 studio/fx.js            motor de efectos de tiempo, movimiento, profundidad y pixel sorting de la v1 (WebGL2)
-studio/v2.html          Turing Studio v2 (en prueba): HTML y CSS; el código está en studio/js/
 studio/js/app.js        v2: estado, interfaz, vista previa, cámara, exportación
 studio/js/catalog.js    v2: tipos de capa con sus controles, modos de mezcla, looks, migración de looks v1
 studio/js/shaders.js    v2: GLSL de cada efecto (WebGL2)
@@ -64,11 +63,13 @@ studio/js/render.js     v2: aplica la pila de capas a un cuadro (guías, máscar
 studio/js/cpu.js        v2: pixel sorting, manchas y capa de archivo (en CPU)
 studio/js/ml.js         v2: ONNX Runtime, profundidad (2 modelos) y segmentación
 studio/js/media.js      v2: Mediabunny (lectura de cuadros, MP4 con audio) y alternativa con MediaRecorder
-studio/js/motion.js     v2: formatos, encuadre, análisis de movimiento, marcador
+studio/js/motion.js     v2: formatos, encuadre, trackeo de punto, clavado, estabilización, marcador
+studio/js/editor.js     v2: editor de punto y de objetos (línea de tiempo, keyframes, cortar, deshacer)
+studio/js/objects.js    v2: detectar, elegir y seguir objetos para los clones
 studio/js/bench.js      v2: medición del teléfono y recomendaciones
 studio/js/util.js       v2: utilidades
 studio/models/midas-small-q8.onnx   profundidad rápida para la v2, 17 MB
-studio/sw.js            service worker: share target, caché para usar sin conexión, aislamiento (COOP/COEP) solo para v2.html
+studio/sw.js            service worker: share target, caché para usar sin conexión, aislamiento (COOP/COEP) para todo menos v1.html
 studio/manifest.webmanifest, icon-192.png, icon-512.png   app instalable + share target
 tools/smoke-test.mjs    prueba automática en Chromium
 tools/quantize_weights.py  compresión int8 de pesos ONNX (así se hizo el modelo de profundidad)
@@ -89,9 +90,9 @@ tools/quantize_weights.py  compresión int8 de pesos ONNX (así se hizo el model
 
 ---
 
-## Turing Studio v1 por dentro (`index.html`)
+## Turing Studio v1 por dentro (`v1.html`)
 
-Todo está en `studio/index.html`. El JS está dividido en secciones con comentarios `/* ---------- nombre ---------- */`; buscá por esos títulos.
+Es la versión anterior; la principal es la v2 (más abajo). Todo está en `studio/v1.html`. El JS está dividido en secciones con comentarios `/* ---------- nombre ---------- */`; buscá por esos títulos.
 
 ### Estado
 
@@ -172,7 +173,7 @@ Orden: slit-scan y desplazamiento → movimiento → estelas → profundidad →
 
 ---
 
-## Turing Studio v2 por dentro (`v2.html` + `js/`)
+## Turing Studio v2 por dentro (`index.html` + `js/`)
 
 ### Estado (`app.js`)
 
@@ -214,7 +215,18 @@ Convención de texturas: fila 0 = arriba en todas; solo la pasada `present` invi
 
 - Las sesiones se crean **de a una** (ONNX Runtime falla si se crean dos a la vez) y cada modelo corre sus inferencias en fila.
 - `Model.load`: baja el modelo (Cache API, `turing-vision-models`), crea la sesión en WebGPU si hay adaptador, hace una inferencia de calentamiento con límite (30 s en GPU) y, si falla, pasa a WASM y guarda esa preferencia en `turing-studio-device-v1`.
-- WASM usa `min(4, núcleos − 1)` hilos cuando la página está **aislada** (`crossOriginIsolated`), cosa que en GitHub Pages solo se consigue con los encabezados que agrega `sw.js` (COOP `same-origin` + COEP `credentialless`, solo a `v2.html`). La primera visita recarga una vez para quedar aislada.
+- WASM usa `min(4, núcleos − 1)` hilos cuando la página está **aislada** (`crossOriginIsolated`), cosa que en GitHub Pages solo se consigue con los encabezados que agrega `sw.js` (COOP `same-origin` + COEP `credentialless`, a todo menos `v1.html`). La primera visita recarga una vez para quedar aislada.
+
+### Editores de punto y de objetos (`editor.js`, `motion.js`, `objects.js`)
+
+Son los de la v1 pasados a módulos. El editor ocupa la pantalla (`body.editing`): dibuja en su propio lienzo 2D (`#edView`, con `drawView`) sobre el mismo `<video>`, y mientras está abierto `loop` no renderiza la pila (llama a `editLoop`). La app le pasa lo que necesita en `ED.ctx` (`item`, `clones`, `persist`, `syncUI`, `wake`, `onClose`); `motion.js` lee el video, los fps y el formato de `env`, y `objects.js` lee los ajustes de la capa Clones con `oenv.params`.
+
+- **Punto:** `it.track` guarda una grilla de muestras (`x`, `y`, `s` confianza, `key` puesto a mano) cada `step` segundos (`trate`: los cuadros que quedan o 5–30 por segundo). `trackRun` sigue hacia adelante o atrás por correlación de parches desde el keyframe que elige `tfrom`; `trackA` interpola los huecos (curva o recta) y suaviza (`tsmooth`). `viewAt` lo usa para clavar el punto al centro con un zoom fijo (`lockZoom`, tope `lockMax`); lo que falta en los bordes lo completa el shader `view` (`uFill`: espejo o desenfoque) o queda negro.
+- **Objetos:** `it.objs.fr` guarda las detecciones por muestra e `it.objs.subs` lo elegido a mano (cada uno se enlaza cuadro a cuadro desde donde se tocó, con cortes `from`/`to`). Con la capa Clones en **Elegidos en el editor**, `_clones` le pide a la app qué recortar en cada cuadro (`pickDets` → `chooseDets`); al exportar, antes se detecta lo que falte (`scanObjs`).
+
+### Efectos de tiempo y de profundidad
+
+Capas `slitscan`, `tdisp` (tiempo por guía), `onlymove` (solo lo que se mueve), `trails` (estelas) y `depthfx` (sobre una guía Profundidad). Los shaders vienen de `fx.js` de la v1. Cada capa de tiempo lleva su reloj (`_tick`: si el tiempo salta para atrás o más de 0,6 s, empieza de cero), un historial circular `TEXTURE_2D_ARRAY` (`E.ring`, `_ring`, `_push`, con tope de memoria `RING_BUDGET`; si no entra, baja la resolución) y estados acumulados en pares de texturas que se alternan (`_pair`, `_step`). La máscara propia de cada efecto de la v1 se reemplaza por la máscara común de la capa.
 
 ### Para agregar cosas
 
@@ -224,7 +236,7 @@ Convención de texturas: fila 0 = arriba en todas; solo la pasada `present` invi
 
 ### Otros detalles
 
-- **Compartir desde la galería:** abre la v1 (`./?shared=N`); la v2 también sabe leerlos con `takeShared` si se la abre con `?shared`.
+- **Compartir desde la galería:** abre la v2 (`./?shared=N`), que los lee con `takeShared`.
 - **Sin conexión:** `sw.js` guarda la app (red primero) y las librerías con versión fija del CDN (caché primero). Los `.onnx` no pasan por el service worker: los guarda la app.
 - **Depuración:** con `?debug` queda `window.__studio` (`stack`, `items`, `select`, `runExport`, `applyLook`…) para la consola o Playwright.
 
@@ -232,7 +244,7 @@ Convención de texturas: fila 0 = arriba en todas; solo la pasada `present` invi
 
 ## `export-video.js`
 
-Lo usan YOLO, Vision y Studio v1 (Studio v2 exporta con Mediabunny, ver arriba). `FrameExport.run(o)` devuelve `{blob, codec, audio, frames}` o `null` si se canceló.
+Lo usan YOLO, Vision y Studio v1 (la v2 exporta con Mediabunny, ver arriba). `FrameExport.run(o)` devuelve `{blob, codec, audio, frames}` o `null` si se canceló.
 
 | Opción | |
 |---|---|
@@ -278,10 +290,10 @@ node tools/smoke-test.mjs --local     # o sin --local si hay acceso a cdn.jsdeli
 
 Necesita Playwright con Chromium (en los entornos de Claude Code en la nube ya está instalado). Carga las cuatro apps y, con una foto y un video generados en el mismo navegador:
 
-- **Studio v1:** recorre los looks, los modos de Manchas y los rellenos, el editor de punto y el de objetos, el clavado, los efectos de tiempo, y exporta una foto y un video con estabilización + hyperlapse 2× + Vigilancia.
-- **Studio v2:** recorre los looks, arma *Profundidad → Pixel sorting guiado*, agrega un Glitch como guía, duplica, reordena y deshace, exporta una foto, hace la vista previa borrador y exporta un video, usa la cámara simulada (foto y video) y revisa Ajustes.
+- **Studio v1** (`/studio/v1.html`): recorre los looks, los modos de Manchas y los rellenos, el editor de punto y el de objetos, el clavado, los efectos de tiempo, y exporta una foto y un video con estabilización + hyperlapse 2× + Vigilancia.
+- **Studio** (`/studio/`, la v2): recorre los looks, arma *Profundidad → Pixel sorting guiado*, agrega un Glitch como guía, duplica, reordena y deshace, exporta una foto; abre el editor de punto (pone el punto, trackea, corta y deshace), clava al centro con los tres rellenos y abre el editor de objetos; recorre los looks y variantes de los efectos de tiempo y de profundidad y hace una vista previa con slit-scan; hace la vista previa borrador y exporta un video, usa la cámara simulada (foto y video) y revisa Ajustes.
 
-Falla si aparece un error de JavaScript. Tarda ~2 minutos. Las capturas quedan en `tools/.cache/shots/`. El service worker se bloquea en la prueba (las librerías locales no llegarían a sus pedidos).
+Falla si aparece un error de JavaScript. Tarda ~3 minutos. Las capturas quedan en `tools/.cache/shots/`. El service worker se bloquea en la prueba (las librerías locales no llegarían a sus pedidos).
 
 ### Lo que no se puede probar en Chromium headless
 

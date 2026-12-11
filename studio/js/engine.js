@@ -26,6 +26,8 @@ export class Engine extends Emitter {
     this.vs = this._shader(gl.VERTEX_SHADER, VS);
     const e = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, e); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 255]));
     this.empty = { t: e, w: 1, h: 1 };
+    const ea = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, ea); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 1, 1, 1);
+    this.emptyArr = { t: ea, w: 1, h: 1 };
   }
   _shader(type, src) {
     const gl = this.gl, s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -40,7 +42,7 @@ export class Engine extends Emitter {
     // todas las texturas que lee el programa: las que no se pasan se atan a una textura vacía, así nunca queda
     // atada una textura vieja que podría ser el destino de la pasada (WebGL lo rechaza: "feedback loop")
     const samplers = [], n = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS);
-    for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(pr, i); if (u.type === gl.SAMPLER_2D) samplers.push(u.name); }
+    for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(pr, i); if (u.type === gl.SAMPLER_2D || u.type === gl.SAMPLER_2D_ARRAY) samplers.push([u.name, u.type === gl.SAMPLER_2D_ARRAY]); }
     p = { pr, loc: new Map(), name, samplers }; this.progs.set(name, p); return p;
   }
   _loc(p, n) { let l = p.loc.get(n); if (l === undefined) { l = this.gl.getUniformLocation(p.pr, n); p.loc.set(n, l); } return l; }
@@ -92,6 +94,7 @@ export class Engine extends Emitter {
   pass(name, target, uniforms = {}, samplers = {}) {
     const gl = this.gl, p = this.prog(name), w = target ? target.w : this.canvas.width, h = target ? target.h : this.canvas.height;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fb : null); gl.viewport(0, 0, w, h); gl.useProgram(p.pr);
+    if (target && target.arr) gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, target.t, 0, target.layer); // una capa del historial
     gl.uniform2f(this._loc(p, "uRes"), w, h);
     for (const k in uniforms) {
       const v = uniforms[k], l = this._loc(p, k); if (l === null) continue;
@@ -99,8 +102,8 @@ export class Engine extends Emitter {
       else if (v.length === 2) gl.uniform2fv(l, v); else if (v.length === 3) gl.uniform3fv(l, v); else if (v.length === 4) gl.uniform4fv(l, v);
     }
     let unit = 0;
-    for (const k of p.samplers) { const t = samplers[k] || this.empty;
-      gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t.t); gl.uniform1i(this._loc(p, k), unit); unit++; }
+    for (const [k, arr] of p.samplers) { const t = samplers[k] || (arr ? this.emptyArr : this.empty);
+      gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(arr ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, t.t); gl.uniform1i(this._loc(p, k), unit); unit++; }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   // muestra una textura en el canvas del motor (invirtiendo filas) al tamaño de la textura
@@ -119,6 +122,16 @@ export class Engine extends Emitter {
     while (cur.w / 2 >= w * 1.5 && cur.h / 2 >= h * 1.5) { const n = this.tex(Math.max(1, cur.w >> 1), Math.max(1, cur.h >> 1)); this.pass("down", n, { uHalf: [0.5 / cur.w, 0.5 / cur.h] }, { uIn: cur }); tmp.push(n); cur = n; }
     const o = this.tex(w, h); this.pass("copy", o, {}, { uIn: cur }); const px = this.read(o);
     this.release(o); for (const x of tmp) this.release(x); return px;
+  }
+  // mipmaps de una textura creada con mip = true (después de dibujar en ella)
+  mips(t) { const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, t.t); gl.generateMipmap(gl.TEXTURE_2D); }
+  // historial de cuadros para los efectos de tiempo: n capas de w×h. null si no entra en memoria
+  ring(w, h, n) {
+    const gl = this.gl; while (gl.getError()); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, w, h, n);
+    if (gl.getError() === gl.OUT_OF_MEMORY) { gl.deleteTexture(t); return null; }
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
+    return { t, fb: gl.createFramebuffer(), arr: true, w, h, N: n, layer: 0 };
   }
   finish() { const b = new Uint8Array(4), gl = this.gl; gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); }
 

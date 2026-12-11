@@ -144,3 +144,35 @@ export function letterbox(rgba, nw, nh, S) {
   for (let i = 3; i < out.length; i += 4) out[i] = 255;
   return { data: out, dx, dy };
 }
+
+// ---------- detección con máscara por objeto (editor de objetos y clones) ----------
+// Como segment(), pero devuelve cada detección con sus coeficientes para armar su propia máscara (detMask).
+// Cajas en píxeles del letterbox S×S. dets.l = [x1,y1,x2,y2].
+export async function segDetect(rgba, S, { conf = 0.35, maxDet = 24 } = {}) {
+  const m = model("seg"); await m.load(); const ort = await getOrt();
+  const A = S * S, inp = new Float32Array(3 * A);
+  for (let i = 0, j = 0; i < A; i++, j += 4) { inp[i] = rgba[j] / 255; inp[i + A] = rgba[j + 1] / 255; inp[i + 2 * A] = rgba[j + 2] / 255; }
+  const res = await m.run({ [m.sess.inputNames[0]]: new ort.Tensor("float32", inp, [1, 3, S, S]) });
+  let det = null, proto = null; for (const k of m.sess.outputNames) { const t = res[k]; if (t.dims.length === 3) det = t; else proto = t; }
+  const C = det.dims[1], N = det.dims[2], NM = proto.dims[1], nc = C - 4 - NM, D = det.data, cand = [];
+  for (let i = 0; i < N; i++) { let best = -1, bs = conf; for (let c = 0; c < nc; c++) { const s = D[(4 + c) * N + i]; if (s > bs) { bs = s; best = c; } }
+    if (best < 0) continue; const cx = D[i], cy = D[N + i], bw = D[2 * N + i], bh = D[3 * N + i]; cand.push({ cls: best, score: bs, i, l: [cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2] }); }
+  cand.sort((a, b) => b.score - a.score);
+  const dets = []; for (const d of cand) { if (dets.length >= maxDet) break; if (!dets.some(k => boxIoU(k.l, d.l) > (k.cls === d.cls ? 0.45 : 0.85))) dets.push(d); }
+  for (const d of dets) { d.coef = new Float32Array(NM); for (let k = 0; k < NM; k++) d.coef[k] = D[(4 + nc + k) * N + d.i]; }
+  return { dets, PD: proto.data, NM, MH: proto.dims[2], MW: proto.dims[3], S };
+}
+export const boxIoU = (a, b) => { const i = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1])); return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i + 1e-9); };
+// máscara de una detección (alfa 0–255) en la resolución de los prototipos, recortada a su caja
+export function detMask(R, d) {
+  const sc = R.MW / R.S, PA = R.MH * R.MW, x0 = clamp(Math.floor(d.l[0] * sc), 0, R.MW - 1), x1 = clamp(Math.ceil(d.l[2] * sc), x0 + 1, R.MW), y0 = clamp(Math.floor(d.l[1] * sc), 0, R.MH - 1), y1 = clamp(Math.ceil(d.l[3] * sc), y0 + 1, R.MH), w = x1 - x0, h = y1 - y0, a = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const idx = (y0 + y) * R.MW + x0 + x; let v = 0; for (let k = 0; k < R.NM; k++) v += d.coef[k] * R.PD[k * PA + idx]; a[y * w + x] = clamp((1 / (1 + Math.exp(-v)) - 0.35) / 0.3, 0, 1) * 255; }
+  return { x0, y0, w, h, a };
+}
+// histograma de color 4×4×4 de lo que cae dentro de la máscara (px: el letterbox RGBA): no confunde a una persona con otra
+export function maskSig(R, d, px) {
+  const m = d.mask, f = R.S / R.MW, h = new Float32Array(64); let n = 0;
+  for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) { if (m.a[y * m.w + x] < 128) continue; const j = 4 * (Math.floor((m.y0 + y + 0.5) * f) * R.S + Math.floor((m.x0 + x + 0.5) * f)); h[(px[j] >> 6) * 16 + (px[j + 1] >> 6) * 4 + (px[j + 2] >> 6)]++; n++; }
+  if (n) for (let i = 0; i < 64; i++) h[i] /= n; return h;
+}
+export const COCO = ["persona","bicicleta","auto","moto","avión","colectivo","tren","camión","barco","semáforo","hidrante","señal de pare","parquímetro","banco","pájaro","gato","perro","caballo","oveja","vaca","elefante","oso","cebra","jirafa","mochila","paraguas","cartera","corbata","valija","frisbee","esquís","snowboard","pelota","barrilete","bate","guante","skate","tabla de surf","raqueta","botella","copa","taza","tenedor","cuchillo","cuchara","bol","banana","manzana","sándwich","naranja","brócoli","zanahoria","pancho","pizza","dona","torta","silla","sillón","planta","cama","mesa","inodoro","tele","notebook","mouse","control remoto","teclado","celular","microondas","horno","tostadora","pileta","heladera","libro","reloj","florero","tijera","peluche","secador","cepillo de dientes"];

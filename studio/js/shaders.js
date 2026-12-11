@@ -177,10 +177,16 @@ vec4 fx(vec2 uv, vec2 fc){ vec2 asp=vec2(uRes.x/uRes.y,1.0); vec2 p=(uv-vec2(u_x
 // ---------- pasadas internas ----------
 const INTERNAL = {
 // encuadre: toma el original con centro, escala y giro (y espejo para la cámara frontal)
-view: `uniform sampler2D uSrc; uniform vec2 uSrcSize, uCenter; uniform float uK, uAng, uMirror;
+view: `uniform sampler2D uSrc; uniform vec2 uSrcSize, uCenter; uniform float uK, uAng, uMirror, uFill;
 void main(){ vec2 o=gl_FragCoord.xy-uRes*0.5; float c=cos(uAng), s=sin(uAng); vec2 d=o/uK;
   vec2 p=uCenter+vec2(c*d.x-s*d.y, s*d.x+c*d.y); if(uMirror>0.5) p.x=uSrcSize.x-p.x; vec2 suv=p/uSrcSize;
-  outColor=(suv.x<0.0||suv.y<0.0||suv.x>1.0||suv.y>1.0)?vec4(0,0,0,1):vec4(texture(uSrc,suv).rgb,1.0); }`,
+  bool out_=suv.x<0.0||suv.y<0.0||suv.x>1.0||suv.y>1.0;
+  if(!out_){ outColor=vec4(texture(uSrc,suv).rgb,1.0); return; }
+  if(uFill>1.5){ // desenfoque: el original entero "cubriendo" la salida, muy desenfocado
+    float k=1.1*max(uRes.x/uSrcSize.x,uRes.y/uSrcSize.y); vec2 q=o/k/uSrcSize+0.5;
+    outColor=vec4(textureLod(uSrc,q,5.0+log2(max(1.0,1.0/k))).rgb*0.85,1.0); return; }
+  if(uFill>0.5){ suv=1.0-abs(1.0-mod(abs(suv),2.0)); outColor=vec4(texture(uSrc,suv).rgb,1.0); return; } // espejo
+  outColor=vec4(0,0,0,1); }`,
 // promedio progresivo (mezcla de cuadros del hyperlapse)
 accum: `uniform sampler2D uA; uniform float uW; void main(){ vec2 uv=gl_FragCoord.xy/uRes; outColor=vec4(mix(texture(uA,uv).rgb,texture(uIn,uv).rgb,uW),1.0); }`,
 present: `void main(){ vec2 uv=gl_FragCoord.xy/uRes; outColor=vec4(texture(uIn,vec2(uv.x,1.0-uv.y)).rgb,1.0); }`,
@@ -268,10 +274,94 @@ vec4 fx(vec2 uv, vec2 fc){ vec2 m=uv*uXf.xy+uXf.zw; float v=texture(uA,m).r;
 over: `uniform sampler2D uA; vec4 fx(vec2 uv, vec2 fc){ return texture(uA,uv); }`,
 };
 
+
+// ---------- efectos de tiempo (historial de cuadros) y de profundidad ----------
+const RING = `precision highp sampler2DArray;
+uniform sampler2DArray uRing; uniform float uN, uHead, uCnt, uDt, uAge;
+vec3 lay(vec2 p,float i){ return texture(uRing,vec3(p,mod(uHead-i+uN,uN))).rgb; }
+vec3 past(vec2 p,float d,vec3 now){ // el cuadro de hace d segundos, interpolando entre los dos más cercanos
+  if(uCnt<0.5||d<=0.0) return now;
+  if(d<uAge) return mix(now,lay(p,0.0),d/uAge);
+  float f=min((d-uAge)/uDt,uCnt-1.0), i=floor(f+0.001); return mix(lay(p,i),lay(p,min(i+1.0,uCnt-1.0)),clamp(f-i,0.0,1.0)); }
+float bands(float v,float n){ return n<1.5?v:min(floor(v*n),n-1.0)/(n-1.0); }
+`;
+const TIME = {
+slitscan: RING + `uniform float u_axis,u_dur,u_bands,u_inv,u_mode,u_pos;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); int ax=int(u_axis+0.5);
+  float s=ax==0?uv.y:ax==1?uv.x:ax==2?(uv.x+uv.y)*0.5:clamp(length((uv-0.5)*uRes)/length(uRes*0.5),0.0,1.0); if(u_inv>0.5) s=1.0-s;
+  vec2 p=uv; if(u_mode>0.5){ if(ax==0) p.y=u_pos; else p.x=u_pos; c=tex(p); } // rendija: siempre la misma línea, desplegada en el tiempo
+  return vec4(past(p,u_dur*bands(s,u_bands),c),1.0); }`,
+tdisp: RING + `uniform sampler2D uGuide; uniform float uHasGuide,u_by,u_dur,u_bands,u_inv;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); int b=int(u_by+0.5); float v;
+  if(b==0) v=uHasGuide>0.5?1.0-luma(texture(uGuide,uv).rgb):0.0; // guía: lo oscuro (en Profundidad, lo lejano) llega más tarde
+  else if(b==1) v=1.0-luma(c); else if(b==2) v=luma(c); else v=vnoise(uv*uRes/min(uRes.x,uRes.y)*4.0);
+  if(u_inv>0.5) v=1.0-v; return vec4(past(uv,u_dur*bands(clamp(v,0.0,1.0),u_bands),c),1.0); }`,
+onlymove: `uniform sampler2D uMot, uB; uniform float uView, uBgMode; uniform vec3 uCol;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); vec4 m=texture(uMot,uv); int bm=int(uBgMode+0.5), vw=int(uView+0.5);
+  vec3 b=bm==0?vec3(0.0):bm==1?vec3(1.0):bm==2?c:texture(uB,uv).rgb; return vec4(mix(b,vw==1?uCol:vw==2?c:m.rgb,m.a),1.0); }`,
+trails: `uniform sampler2D uB, uC; uniform float uMode, uAmt, uGain;
+vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv),r; vec4 t=texture(uB,uv); int m=int(uMode+0.5);
+  if(m==0) r=mix(c,min(t.rgb*uGain,1.0),t.a*(1.0-texture(uC,uv).r));
+  else if(m==1) r=min(t.rgb*uGain,1.0);
+  else if(m==2) r=1.0-(1.0-c)*(1.0-min(t.rgb*uGain,1.0));
+  else r=m==3?max(c,t.rgb*uGain):min(c,t.rgb);
+  return vec4(mix(c,clamp(r,0.0,1.0),uAmt),1.0); }`,
+depthfx: `uniform sampler2D uGuide, uA, uPalT; uniform float u_fx,u_amt,u_focus,u_range,u_lines,u_speed,u_pal; uniform vec3 u_col;
+float dep(vec2 p){ return luma(texture(uGuide,p).rgb); }
+vec3 cmap(float t){ return texture(uPalT,vec2(clamp(t,0.0,1.0)*(31.0/32.0)+0.5/32.0,(u_pal+0.5)/6.0)).rgb; }
+vec3 dblur(vec2 p,float r){ if(r<0.6) return texture(uA,p).rgb; float lod=log2(max(1.0,r*0.4)); vec3 a=textureLod(uA,p,lod).rgb; float w=1.0;
+  for(int i=0;i<24;i++){ float k=sqrt((float(i)+0.5)/24.0), g=float(i)*2.39996; a+=textureLod(uA,p+vec2(cos(g),sin(g))*k*r/uRes,lod).rgb; w+=1.0; } return a/w; }
+vec4 fx(vec2 p, vec2 fc){
+  float d=dep(p); vec3 c=tex(p), q=c; int f=int(u_fx+0.5);
+  if(f==0){ float fo=1.0-u_focus; q=mix(c,u_col,smoothstep(fo-u_range*0.5,fo+u_range*0.5+0.01,1.0-d)*u_amt); }
+  else if(f==1) q=dblur(p,u_amt*46.0*uU*smoothstep(0.0,max(u_range*0.5,0.01),abs(d-u_focus)));
+  else if(f==2){ float v=d*u_lines-uT*u_speed, w=min(fwidth(v),0.35), g=abs(fract(v+0.5)-0.5); q=mix(c*(1.0-0.7*u_amt),cmap(d)*1.2,1.0-smoothstep(w*0.8,w*2.2,g)); }
+  else if(f==3) q=mix(c,cmap(d),u_amt);
+  else if(f==4) q=mix(c,mix(u_col,c,smoothstep(u_focus-u_range*0.12-0.005,u_focus+u_range*0.12+0.005,d)),u_amt);
+  else if(f==5){ vec2 e=1.5/vec2(textureSize(uGuide,0)); float s=20.0+u_range*280.0;
+    vec3 n=normalize(vec3(-(dep(p+vec2(e.x,0))-dep(p-vec2(e.x,0)))*s,(dep(p+vec2(0,e.y))-dep(p-vec2(0,e.y)))*s,1.0));
+    float a=uT*u_speed*1.5+0.9; float h=max(dot(n,normalize(vec3(cos(a),sin(a),0.8))),0.0); q=mix(c,c*(0.15+1.25*h)+pow(h,16.0)*0.4,u_amt); }
+  else { float ph=u_speed>0.0?1.0-fract(uT*u_speed*0.35):u_focus, b=exp(-pow((d-ph)/max(u_range*0.12,0.004),2.0)); q=c*(1.0-0.7*u_amt)+cmap(d)*(b*1.6+0.1*u_amt); }
+  return vec4(clamp(q,0.0,1.0),1.0); }`,
+};
+// pasadas internas de "Solo lo que se mueve" y "Estelas" (sin mezcla ni máscara)
+const TIME_INT = {
+// diferencia contra la referencia, promediada en un vecindario. Con uHole compara también contra momentos más viejos y se queda
+// con la menor diferencia: si el píxel ya estuvo así, es fondo que quedó al descubierto y no algo que se mueve
+mdiff: RING + `uniform sampler2D uB; uniform float uUseBg,uCmp,uSpan,uHole,uThr,uSoft,uClean; void main(){ vec2 vUv=gl_FragCoord.xy/uRes;
+  float best=9.0; int n=uUseBg>0.5||uHole<0.5?1:8;
+  for(int k=0;k<n;k++){ float q=float(k)/7.0, d=mix(uCmp,uSpan,q*q), s=0.0;
+    for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 p=vUv+vec2(i,j)*uClean/uRes; vec3 c=texture(uIn,p).rgb, r=uUseBg>0.5?texture(uB,p).rgb:past(p,d,c), e=abs(c-r); s+=max(e.r,max(e.g,e.b)); }
+    best=min(best,s/9.0); if(best<uThr) break; }
+  outColor=vec4(vec3(smoothstep(uThr,uThr+uSoft+0.004,best)),1.0); }`,
+// r = máscara agrandada o suavizada · g = solo el interior seguro (lo único que pisa color ya acumulado)
+mgrow: `uniform float uGrow,uClean; void main(){ vec2 vUv=gl_FragCoord.xy/uRes; float c=texture(uIn,vUv).r, m=c, b=c, e=c;
+  for(int i=0;i<8;i++){ float a=float(i)*0.7854; vec2 q=vec2(cos(a),sin(a))/uRes; m=max(m,texture(uIn,vUv+q*uGrow*1.5).r); b+=texture(uIn,vUv+q*1.2).r; e=min(e,texture(uIn,vUv+q*(uClean+1.0)).r); }
+  outColor=vec4(uGrow>0.0?m:b/9.0,e,0.0,1.0); }`,
+mbg: `uniform sampler2D uB, uC; uniform float uK,uFirst; void main(){ vec2 vUv=gl_FragCoord.xy/uRes; vec3 c=texture(uIn,vUv).rgb; if(uFirst>0.5){ outColor=vec4(c,1.0); return; }
+  outColor=vec4(mix(texture(uB,vUv).rgb,c,uK*(1.0-0.9*texture(uC,vUv).r)),1.0); }`,
+macc: `uniform sampler2D uB, uC; uniform float uFade,uFirst,uMix; void main(){ vec2 vUv=gl_FragCoord.xy/uRes; int mx=int(uMix+0.5);
+  vec3 c=texture(uIn,vUv).rgb; vec2 k=texture(uC,vUv).rg; float m=k.r; vec4 p=uFirst>0.5?vec4(0.0):texture(uB,vUv); float a=max(0.0,p.a-uFade);
+  vec3 n=mx==1?max(p.rgb,c):mx==2?min(p.rgb,c):c; n=a<0.004?c:mix(p.rgb,n,k.g); outColor=vec4(n,max(a,m)); }`,
+// estado de las estelas: 0 de movimiento · 1 exposición (promedio) · 2 luces · 3 claras · 4 oscuras
+trail: `uniform sampler2D uB, uC; uniform float uMode,uDec,uFade,uThr,uFirst; void main(){ vec2 vUv=gl_FragCoord.xy/uRes; int md=int(uMode+0.5);
+  vec3 c=texture(uIn,vUv).rgb; vec4 p=texture(uB,vUv); bool f=uFirst>0.5;
+  if(md==0){ vec2 k=texture(uC,vUv).rg; float a=f?0.0:max(0.0,p.a-uFade); outColor=vec4(a<0.004?c:mix(p.rgb,c,k.g),max(a,k.r)); }
+  else if(md==1) outColor=vec4(f?c:mix(c,p.rgb,uDec),1.0);
+  else if(md==2){ vec3 s=c*smoothstep(uThr-0.08,uThr+0.08,max(c.r,max(c.g,c.b))); outColor=vec4(f?s:max(s,p.rgb*uDec),1.0); }
+  else if(md==3) outColor=vec4(f?c:max(c,p.rgb*uDec),1.0);
+  else outColor=vec4(f?c:min(c,mix(vec3(1.0),p.rgb,uDec)),1.0); }`,
+};
+// paletas para los mapas de profundidad (32 colores cada una)
+export const PAL_HEX = {inferno:"0000040403120b0724150b37230c4c310a5c3e09664c0c6b5a116e67166e741a6e801f6c8f24699b2964a82e5fb43359c13a50cc4248d74b3fe05536e9612bef6e21f57b17f8890cfb9906fca80dfbb81df9c72ff5d949f2e865f3f586fcffa4",turbo:"30123b392a734040a24456c7476ee64682f84196ff35abf825c0e71ad2d218e0bd22ebaa3cf58e59fb7379fe5996fe44affa37c3f134d7e535e7d739f5c53afcb336fe9e2ffc8725f66c19ed5510e2430ad43305c12302ac1701950d017a0403",viridis:"440154470d6048186a482374472e7c4538824241863e4a893a548c365d8d32658e2e6d8e2b758e287d8e25848e228c8d1f948c1e9c8920a38625ab822eb37c3aba7648c16e58c7656ccd5a7fd34e93d741a8db34c0df25d5e21aeae51afde725",magma:"0000040303120a0822130d341e11492a115c38106c45107754137d6018806d1d81792282882781942c80a1307eae347bbd3977ca3e72d6456ce24d66ec5860f3655cf8745cfb835ffd9467fea36ffeb27afec185fed194fde0a1fceeb0fcfdbf",plasma:"0d08872206903105973f049c4e02a25b01a56700a87401a88104a78d0ba59814a0a21d9aad2793b6308bbf3984c7427ccf4c74d6556ddd5e66e3685fe97257ef7c51f3874af79143fa9e3bfca934fdb52efdc229fcd025f9dd25f5eb27f0f921",gray:"0000000808081010101818182121212929293131313939394242424a4a4a5252525a5a5a6363636b6b6b7373737b7b7b8484848c8c8c9494949c9c9ca5a5a5adadadb5b5b5bdbdbdc6c6c6cececed6d6d6dededee7e7e7efefeff7f7f7ffffff"};
+export const PAL_NAMES = Object.keys(PAL_HEX).slice(0, 6);
+
 export function fxSource(name) {
   if (FX[name]) return HEAD + FX[name] + WRAP;
   if (COMP[name]) return HEAD + COMP[name] + WRAP;
+  if (TIME[name]) return HEAD + TIME[name] + WRAP;
+  if (TIME_INT[name]) return HEAD + TIME_INT[name];
   if (INTERNAL[name]) return HEAD + INTERNAL[name];
   throw new Error("shader desconocido: " + name);
 }
-export const hasFx = name => !!(FX[name] || COMP[name]);
+export const hasFx = name => !!(FX[name] || COMP[name] || TIME[name]);

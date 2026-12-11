@@ -5,11 +5,13 @@ import { Engine } from "./engine.js";
 import { Renderer, isAnimated } from "./render.js";
 import * as ML from "./ml.js";
 import { readMeta, probeVideo, readFrames, VideoWriter, hasWebCodecs, seekEl, getMB } from "./media.js";
-import { FORMATS, cropRect, outSize, viewAt, toSrc, motionOf, analyze, analysisNeeded, analysisReady, lockReach, drawMarker } from "./motion.js";
+import { env as menv, FORMATS, cropRect, outSize, viewAt, toSrc, motionOf, analyze, analysisNeeded, analysisReady, drawMarker, hasTrack, trackCover, trackGrid, lockInfo } from "./motion.js";
+import * as ED from "./editor.js";
+import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./objects.js";
 import { fmtDate, fmtGps } from "./cpu.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "2.0.0";
+export const VERSION = "2.1.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -46,6 +48,7 @@ $("redoBtn").addEventListener("click", () => { if (hpos < hist.length - 1) resto
 // ---------- archivos ----------
 const items = []; let cur = -1, mode = "edit"; // mode: edit | cam
 const video = document.createElement("video"); video.muted = true; video.playsInline = true; video.setAttribute("playsinline", ""); video.preload = "auto";
+menv.video = video; menv.fps = G.fps; menv.fmt = G.fmt;
 let srcTex = null, srcKey = null, dirty = true, looksDirty = true;
 const item = () => mode === "cam" ? cam.item : (cur >= 0 ? items[cur] : null);
 async function addFiles(list) {
@@ -144,6 +147,7 @@ function frameInfo(it) {
 async function loop() {
   requestAnimationFrame(loop);
   const it = item(); if (!it || busy || rendering || E.lost) return;
+  if (ED.editMode) { if (it.kind === "vid") ED.editLoop(it); return; } // el editor dibuja en su propio lienzo
   let need = dirty;
   if (it.kind === "vid") {
     const tt = video.currentTime;
@@ -160,7 +164,7 @@ async function loop() {
     const [W, H] = previewDims(it), fi = frameInfo(it), v = it.kind === "cam" ? camView(it) : viewAt(it, fi.srcT, G.fmt, G.fps);
     const tex = await R.render({ srcTex, srcW: srcTex.w, srcH: srcTex.h, view: v, mirror: it.kind === "cam" && cam.facing === "user", W, H, stack, t: fi.t, tSrc: fi.tSrc, frame: fi.frame, fps: G.fps,
       animating: fi.animating, sync: false, isVideo: it.kind === "vid", live: it.kind === "cam", still: it.kind === "img", srcKey: it.id, frameKey: it.id + ":" + fi.frame + ":" + (it.kind === "img" ? 0 : srcKey),
-      meta: it.meta, viewGuide, bypass: showOrig, post: it.kind === "vid" ? (x, w, h) => drawMarker(x, w, h, it, v, fi.srcT, G.fps, markerColor()) : null });
+      meta: it.meta, viewGuide, bypass: showOrig, pickDets: pickFn(it, fi.srcT), post: it.kind === "vid" ? (x, w, h) => drawMarker(x, w, h, it, v, fi.srcT, G.fps, markerColor()) : null });
     E.present(tex);
     if (cam.rec) cam.recDraw();
     frameCount++;
@@ -190,9 +194,11 @@ function changed(rebuild) { persist(); dirty = true; looksDirty = true; if (rebu
 let ptr = null, picking = false;
 const stageEl = $("stage");
 stageEl.addEventListener("pointerdown", e => { const it = item(); if (!it || e.target.closest(".empty,.camui,.stagebar,button")) return;
+  if (ED.editMode) { ED.edDown(e); return; }
   ptr = { x: e.clientX, y: e.clientY, moved: false, t: setTimeout(() => { if (ptr && !ptr.moved && !picking) { showOrig = true; $("badge").hidden = false; dirty = true; } }, 200) };
   stageEl.setPointerCapture(e.pointerId); });
 stageEl.addEventListener("pointermove", e => {
+  if (ED.editMode) { ED.edMove(e); return; }
   const it = item(); if (!ptr || !it || picking || it.kind === "cam") return; const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
   if (!ptr.moved && Math.hypot(dx, dy) < 6) return; ptr.moved = true; clearTimeout(ptr.t);
   const r = cropRect(it, G.fmt), k = Math.min(E.canvas.clientWidth / E.canvas.width, E.canvas.clientHeight / E.canvas.height) * E.canvas.width / r.sw;
@@ -201,6 +207,7 @@ stageEl.addEventListener("pointermove", e => {
   ptr.x = e.clientX; ptr.y = e.clientY; dirty = true;
 });
 ["pointerup", "pointercancel"].forEach(n => stageEl.addEventListener(n, e => {
+  if (ED.editMode) { ED.edUp(e, n === "pointerup"); return; }
   if (!ptr) return; clearTimeout(ptr.t); const it = item();
   if (picking && n === "pointerup" && !ptr.moved && it) { ptr = null; showOrig = false; $("badge").hidden = true; pickAt(e); return; }
   if (!ptr.moved && !showOrig && it && it.kind === "vid") togglePlay();
@@ -224,10 +231,6 @@ async function pickAt(e) {
     if (L) { L.p[kind.k] = Math.round(h); if ("smin" in L.p) L.p.smin = +Math.max(0.12, sat * 0.6).toFixed(2); commit(); changed(); openEditor(L.id); }
     toast(sat < 0.12 ? "Ese color es casi gris: va a costar seguirlo." : "Color tomado: " + Math.round(h) + "°", 2500); return;
   }
-  if (it.kind !== "vid") return;
-  const v = viewAt(it, video.currentTime, G.fmt, G.fps), s = toSrc(v, p.W, p.H, p), m = motionOf(it);
-  m.pt = { t: video.currentTime, x: clamp(s.x, 0, it.w), y: clamp(s.y, 0, it.h) }; m.marker = true;
-  runAnalysis(it);
 }
 function rgbHsv(r, g, b) { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; let h = 0; if (d > 1e-6) { h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; if (h < 0) h += 360; } return [h, mx ? d / mx : 0, mx]; }
 function togglePlay() { const it = item(); if (!it) return; if (it.kind === "vid") { if (video.paused) video.play().catch(() => { }); else video.pause(); } else { photoPlay = !photoPlay; photoT0 = now(); dirty = true; } syncUI(); }
@@ -374,7 +377,7 @@ function closeEditor() { selIdBefore = selId; selId = null; catalogOpen = false;
 const ANIM_SHAPES = [["sin", "Seno"], ["tri", "Triángulo"], ["saw", "Rampa"], ["sq", "Cuadrada"], ["noise", "Ruido"], ["step", "Saltos"]];
 const FMT = { ev: v => (v > 0 ? "+" : "") + v.toFixed(2) + " EV", pm: v => (v > 0 ? "+" : "") + Math.round(v * 100), pm3: v => (v > 0 ? "+" : "") + (v * 100).toFixed(1) + "%", deg: v => Math.round(v) + "°",
   px: v => v.toFixed(1) + " px", x: v => v.toFixed(2) + "×", int: v => String(Math.round(v)), fr: v => Math.round(v) + " cuadros", frN: v => v <= 1 ? "todos" : Math.round(v) + " cuadros",
-  pct: v => Math.round(v * 100) + "%", pct2: v => (v * 100).toFixed(2) + "%", hz: v => v.toFixed(2) + " Hz" };
+  pct: v => Math.round(v * 100) + "%", sec: v => v.toFixed(2).replace(/0$/, "") + " s", bands: v => v <= 1 ? "continuo" : Math.round(v) + "", pct2: v => (v * 100).toFixed(2) + "%", hz: v => v.toFixed(2) + " Hz" };
 const fmtVal = (d, v) => d.f && FMT[d.f] ? FMT[d.f](+v) : Math.round(v * 100) + "%";
 function paintRange(el) { el.style.setProperty("--p", ((el.value - el.min) / (el.max - el.min) * 100) + "%"); }
 function chipEl(label, pressed, color) { const b = document.createElement("button"); b.className = "chip"; b.setAttribute("aria-pressed", String(pressed)); if (color) { const s = document.createElement("i"); s.className = "sw8"; s.style.background = color; b.appendChild(s); } b.appendChild(document.createTextNode(label)); return b; }
@@ -388,6 +391,8 @@ function openEditor(id) {
   const eye = head.querySelector('[data-a="eye"]'); eye.textContent = L.on ? "●" : "○"; eye.addEventListener("click", () => { L.on = !L.on; eye.textContent = L.on ? "●" : "○"; commit(); changed(); });
   head.querySelector('[data-a="back"]').addEventListener("click", closeEditor); ed.appendChild(head);
   const desc = document.createElement("p"); desc.className = "note"; desc.textContent = d.desc + (d.video ? " Se ve en la vista previa renderizada y al exportar." : ""); ed.appendChild(desc);
+  if (L.type === "clones" && item() && item().kind === "vid") { const b = document.createElement("button"); b.className = "act pri"; b.textContent = "Elegir objetos en el video"; b.style.alignSelf = "flex-start";
+    b.addEventListener("click", () => ED.openEdit("objs")); ed.appendChild(b); }
   if (d.kind === "ml" || L.type === "g_depth" || L.type === "g_seg") { const st = document.createElement("p"); st.className = "note warn"; st.id = "edStatus"; ed.appendChild(st); }
   const rows = []; // filas con condición "when"
   for (const pd of d.params) {
@@ -509,34 +514,71 @@ $("pos").addEventListener("input", e => { const it = item(); if (!it || it.kind 
   let v = +e.target.value * it.dur; if (j === 0) v = Math.min(v, it.trim[1] - 0.3); else v = Math.max(v, it.trim[0] + 0.3);
   it.trim[j] = clamp(v, 0, it.dur); video.pause(); video.currentTime = it.trim[j]; syncUI(); }));
 const M = () => { const it = item(); return it && it.kind === "vid" ? motionOf(it) : null; };
-const syncStabSmooth = sliderBind("stabSmooth", () => (M() || {}).stabSmooth || 0, v => { if (M()) M().stabSmooth = v; }, v => Math.round(v * 100) + "%");
-const syncMargin = sliderBind("margin", () => (M() || {}).margin || 0, v => { if (M()) M().margin = v; }, v => "+" + Math.round(v * 100) + "%");
 const syncBlend = sliderBind("blend", () => (M() || {}).blend || 0, v => { if (M()) M().blend = v; }, v => v ? v + " cuadros" : "no");
-const syncLockSmooth = sliderBind("lockSmooth", () => (M() || {}).lockSmooth || 0, v => { if (M()) M().lockSmooth = v; }, v => Math.round(v * 100) + "%");
-const syncTrail = sliderBind("trail", () => (M() || {}).trail || 0, v => { if (M()) M().trail = v; }, v => v.toFixed(1) + " s");
-$("mtext").addEventListener("input", e => { if (M()) { M().mtext = e.target.value; dirty = true; } });
-for (const [id, k] of [["stabSw", "stab"], ["lockSw", "lock"], ["markerSw", "marker"]]) $(id).addEventListener("click", () => { const m = M(); if (!m) return; m[k] = !m[k]; dirty = true; syncUI(); });
-$("pickBtn").addEventListener("click", () => { if (!M()) return; picking = { type: "point" }; video.pause(); syncUI(); hint("Tocá en la imagen el punto que querés seguir", 0); });
-$("clearPt").addEventListener("click", () => { const m = M(); if (!m) return; m.pt = null; picking = false; dirty = true; syncUI(); });
-$("analyzeBtn").addEventListener("click", () => { const it = item(); if (it && it.kind === "vid") runAnalysis(it); });
+// controles del movimiento atados por atributo (están en la pestaña Video y en el editor): data-mk deslizador, data-m interruptor, data-mchips opciones, data-mtext texto
+const MFMT = { tsmooth: v => v ? Math.round(v * 100) + "%" : "clavado", lockMax: v => v.toFixed(2) + "×", tbox: v => (v * 100).toFixed(0) + "%", tsearch: v => v.toFixed(1) + "×", tmin: v => Math.round(v * 100) + "%",
+  stabSmooth: v => Math.round(v * 100) + "%", margin: v => "+" + Math.round(v * 100) + "%", trail: v => v.toFixed(1) + " s" };
+const MCHIPS = { tfrom: [["last", "Último ◆"], ["sel", "◆ elegido"], ["cursor", "Cursor"]], tlost: [["go", "Seguir e interpolar"], ["stop", "Frenar"]], tgap: [["smooth", "Curva"], ["line", "Recta"]],
+  trate: [[0, "Solo los que quedan"], [5, "5 por s"], [10, "10 por s"], [15, "15 por s"], [30, "30 por s"]], lockFill: [["mirror", "Espejo"], ["blur", "Desenfoque"], ["black", "Negro"]], mstyle: [["reticle", "Mira"], ["box", "Esquinas"], ["dot", "Punto"]] };
+const bound = [];
+document.querySelectorAll("input[data-mk]").forEach(el => { const k = el.dataset.mk, labs = document.querySelectorAll(`b[data-mv="${k}"]`);
+  el.addEventListener("input", () => { const m = M(); if (!m) return; m[k] = +el.value; paintRange(el); labs.forEach(l => l.textContent = MFMT[k](+el.value)); dirty = true; ED.markDirty(); });
+  el.addEventListener("change", () => syncUI());
+  bound.push(() => { const m = M(); if (!m) return; el.value = m[k]; paintRange(el); labs.forEach(l => l.textContent = MFMT[k](m[k])); }); });
+document.querySelectorAll("[data-m]").forEach(el => { const k = el.dataset.m;
+  el.addEventListener("click", () => { const m = M(); if (!m) return; m[k] = !m[k]; dirty = true; R.reset(); syncUI();
+    if (k === "lock" && m.lock && !hasTrack(item())) toast("Falta el punto: elegilo en 2 · Seguimiento de punto."); });
+  bound.push(() => { const m = M(); el.setAttribute("aria-checked", String(!!(m && m[k]))); }); });
+document.querySelectorAll("[data-mchips]").forEach(el => { const k = el.dataset.mchips;
+  for (const [v, label] of MCHIPS[k]) { const b = chipEl(label, false); b.dataset.v = v;
+    b.addEventListener("click", () => { const m = M(); if (!m || ED.isRunning()) return; const set = () => { m[k] = v; if (k === "tgap") m.interp = true; };
+      if (k === "trate" && m[k] !== v) ED.regrid(set); else set(); dirty = true; ED.markDirty(); R.reset(); syncUI(); });
+    el.appendChild(b); }
+  bound.push(() => { const m = M(); el.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", String(!!m && String(m[k]) === b.dataset.v))); }); });
+document.querySelectorAll("input[data-mtext]").forEach(el => { const k = el.dataset.mtext;
+  el.addEventListener("input", () => { const m = M(); if (m) { m[k] = el.value; dirty = true; } });
+  bound.push(() => { const m = M(); if (m && document.activeElement !== el) el.value = m[k]; }); });
+$("pickBtn").addEventListener("click", () => { if (M()) ED.openEdit("track"); });
+$("clearPt").addEventListener("click", () => { const it = item(); if (!M()) return; it.track = null; R.reset(); dirty = true; syncUI(); });
+$("objsBtn").addEventListener("click", () => { if (!M()) return; ensureClones(); ED.openEdit("objs"); });
+// deja listo un hyperlapse clásico y lleva a lo que falta
+$("hyperBtn").addEventListener("click", () => { const m = M(); if (!m) return; if (m.speed < 2) { m.speed = 8; video.playbackRate = 8; } m.interp = m.lock = m.stab = true; m.tsmooth = 0; dirty = true; R.reset(); syncUI();
+  if (!hasTrack(item())) { ED.openEdit("track"); toast("Tocá algo fijo (un cartel, una ventana) y después Trackear.", 4500); } else toast("Listo: velocidad, punto clavado y giro corregido.", 2500); });
+$("analyzeBtn").addEventListener("click", () => { const it = item(); if (!it || it.kind !== "vid") return; if (!motionOf(it).stab) toast("Se usa para Estabilizar: activalo primero."); else runAnalysis(it); });
 async function runAnalysis(it) {
   if (busy) return; busy = true; cancelReq = false; wake(); const back = video.currentTime;
   showProg("Analizando movimiento");
   try { await analyze(it, G.fps, video, (f, k, n) => setProg(f, "Cuadro " + k + " de " + n), () => cancelReq); }
   catch (e) { if (!cancelReq) { console.error(e); toast("No se pudo analizar: " + (e.message || e), 6000); } }
   await openItem(it).catch(() => { }); await seekEl(video, back); busy = false; R.reset(); dirty = true; syncUI(); $("prog").hidden = true;
-  const A = it.analysis; if (A && A.track) toast("Punto seguido en el " + Math.round(A.track.cov * 100) + "% de los cuadros.");
 }
 function motionNotes(it) {
-  const m = motionOf(it), A = it.analysis;
-  $("ptNote").textContent = picking && picking.type === "point" ? "Tocá el punto en la imagen…" : m.pt ? "Punto en " + fmtS(m.pt.t) + (analysisReady(it, G.fps) && A.track ? " · seguido en el " + Math.round(A.track.cov * 100) + "% de los cuadros" : " · falta analizar") : "Sin punto. Pausá donde se vea bien lo que querés seguir y tocá Elegir punto.";
-  const dur = Math.max(0, it.trim[1] - it.trim[0]) / m.speed, need = (m.pt && (m.lock || m.marker)) || m.stab, reach = lockReach(it, G.fmt, G.fps);
-  $("motionNote").textContent = "Salida: " + dur.toFixed(1) + " s a " + G.fps + " fps" + (m.speed > 1 ? " (×" + m.speed + ", sin audio)" : "") + ". " +
-    (need ? (analysisReady(it, G.fps) ? "Análisis listo." : "El análisis se hace al exportar; tocá Analizar para verlo antes.") : "") +
-    (m.blend && m.speed === 1 ? " La mezcla de cuadros solo se usa en hyperlapse." : "") +
-    (reach > 0.15 ? " El punto se sale del área que se puede centrar en el " + Math.round(reach * 100) + "% del video: subí el Margen o el Zoom." : "");
-  $("clearPt").hidden = !m.pt;
+  const m = motionOf(it), has = hasTrack(it), cov = has ? trackCover(it) : 0, dur = Math.max(0, it.trim[1] - it.trim[0]) / m.speed, nOut = Math.max(1, Math.floor(dur * G.fps + 1e-6));
+  const nTr = Math.floor((it.trim[1] - it.trim[0]) / trackGrid(it).step + 1e-6);
+  $("motionNote").textContent = "Sale de " + dur.toFixed(1) + " s: " + nOut + " cuadros a " + G.fps + " fps" + (m.speed > 1 ? ", sin audio" : "") + "." + (m.blend && m.speed === 1 ? " La mezcla de cuadros solo se usa en hyperlapse." : "");
+  $("ptState").textContent = has ? "trackeado " + Math.round(cov * 100) + "% del tramo" : "sin punto";
+  $("ptNote").textContent = nTr + " cuadros para trackear. " + (has ? (cov < 0.995 ? "Los huecos se completan con 3 · Interpolar; las puntas quedan quietas." : "Completo.") : "Elegí algo que se vea en todo el tramo y tenga contraste.");
+  $("pickBtn").textContent = has ? "Editar trackeo" : "Elegir y trackear punto"; $("clearPt").hidden = !has;
+  const q = has && m.lock ? lockInfo(it, G.fmt, G.fps) : null;
+  $("lockNote").textContent = !has ? "Necesita un punto trackeado." : !q ? "" : "Zoom que usa: " + q.z.toFixed(2) + "×. " + (q.need > q.z + 0.01 ? "Para no completar bordes necesitaría " + q.need.toFixed(2) + "×: subí el máximo o dejá que los complete." : "Alcanza sin completar bordes.");
+  $("stabNote").textContent = (m.lock && has ? "Con el punto clavado, corrige solo el giro y los saltos de zoom alrededor del punto. " : "Corrige temblor, giro y zoom recortando un margen. ") + (m.stab ? (analysisReady(it, G.fps) ? "Cámara analizada." : "Se analiza al exportar, o tocá Analizar para verlo antes.") : "");
+  const L = clonesLayer(), o = it.objs;
+  $("objsNote").textContent = !L ? "Detecta personas y objetos en el video: tocá los que querés clonar. Agrega la capa Clones si no está."
+    : L.p.target === "pick" ? (o && o.subs.length ? o.subs.length + (o.subs.length === 1 ? " objeto elegido" : " objetos elegidos") + " a mano." + (scanLeft(it) ? " Lo que falta detectar se detecta al exportar." : "") : "Ninguno elegido todavía: abrí el editor y tocá lo que querés clonar.")
+    : "Clona: " + ({ person: "personas", largest: "el objeto más grande", all: "todo lo detectado" }[L.p.target] || L.p.target) + ". Para elegir a mano, abrí el editor.";
 }
+// capa Clones: la primera de la pila; el editor de objetos la crea si no hay
+const clonesLayer = () => stack.find(l => l.type === "clones");
+function ensureClones() { let L = clonesLayer(); if (!L) { L = newLayer("clones"); stack.push(L); commit(); changed(true); } return L; }
+oenv.params = () => { const L = clonesLayer(); return L ? { target: L.p.target, conf: L.p.conf, res: +L.p.res || 480 } : { target: "person", conf: 0.35, res: 480 }; };
+oenv.editing = () => ED.editMode === "objs";
+// qué se clona en este cuadro, cuando se eligió a mano (lo usa la capa Clones al renderizar)
+function pickFn(it, srcT) {
+  if (it.kind !== "vid") return null;
+  return Rs => { realDets(it, Rs, viewAt(it, srcT, G.fmt, G.fps), Rs.W, Rs.H); for (const d of Rs.dets) { d.mask = ML.detMask(Rs, d); d.sig = ML.maskSig(Rs, d, Rs.px); } return chooseDets(it, Rs.dets, srcT); };
+}
+Object.assign(ED.ctx, { item, clones: () => ensureClones().p, persist: () => { persist(); commitSoon(); }, syncUI, wake,
+  onClose: () => { const it = item(); if (it && it.kind === "vid") video.playbackRate = Math.min(16, motionOf(it).speed); R.reset(); srcKey = null; dirty = true; syncUI(); } });
 
 // ---------- cámara en vivo ----------
 const cam = { video: document.createElement("video"), stream: null, facing: "environment", item: null, rec: null, t0: 0, recCanvas: document.createElement("canvas") };
@@ -611,6 +653,8 @@ async function renderPhoto(it, name) {
 async function renderVideo(it, kind) {
   const isPhoto = it.kind === "img", m = isPhoto ? { speed: 1, blend: 0 } : motionOf(it);
   const fps = kind === "draft" ? 12 : kind === "med" ? 24 : G.fps;
+  if (!isPhoto && pickMode(it) && scanLeft(it) && stack.some(l => l.type === "clones" && l.on)) { $("progTitle").textContent = "Detectando objetos elegidos";
+    await scanObjs(it, (k, f, q, nn) => setProg(f, "Cuadro " + q + " de " + nn), () => cancelReq); $("progTitle").textContent = kind === "final" ? "Exportando" : "Vista previa renderizada"; }
   if (!isPhoto && analysisNeeded(it, G.fps)) { $("progTitle").textContent = "Analizando movimiento"; await analyze(it, G.fps, video, (f, k, n) => setProg(f, "Cuadro " + k + " de " + n), () => cancelReq); $("progTitle").textContent = kind === "final" ? "Exportando" : "Vista previa renderizada"; }
   let [W, H] = outSize(it, G.fmt, G.size); if (kind !== "final") { const k = Math.min(1, (kind === "draft" ? 360 : 540) / Math.min(W, H)); W = even(W * k); H = even(H * k); }
   const a0 = isPhoto ? 0 : it.trim[0], a1 = isPhoto ? G.pdur : it.trim[1], speed = m.speed, sub = speed > 1 ? m.blend : 0;
@@ -623,13 +667,13 @@ async function renderVideo(it, kind) {
   R.reset(); const texs = Array.from({ length: sub + 1 }, () => E.sourceTex(null, dw, dh)); let photoTex = null;
   if (isPhoto) { photoTex = E.sourceTex(null, it.w, it.h); E.upload(photoTex, it.bitmap); }
   const t0 = now(); let i = 0, j = 0, group = [];
-  const scaleV = v => ({ cx: v.cx * s, cy: v.cy * s, sw: v.sw * s, sh: v.sh * s, angle: v.angle });
+  const scaleV = v => ({ cx: v.cx * s, cy: v.cy * s, sw: v.sw * s, sh: v.sh * s, angle: v.angle, fill: v.fill, w: v.w && v.w * s, h: v.h && v.h * s });
   const step = async (groupTimes) => {
     const srcT = groupTimes[0], v = viewAt(it, srcT, G.fmt, G.fps), dense = kind === "draft" ? 2 : 1;
     const tex = await R.render({ srcTex: isPhoto ? photoTex : texs[0], srcW: isPhoto ? it.w : dw, srcH: isPhoto ? it.h : dh, view: isPhoto ? v : scaleV(v), W, H, stack, t: i / fps, tSrc: srcT - a0, frame: i, fps,
       animating: true, sync: true, mlEvery: dense, isVideo: !isPhoto, still: false, srcKey: "exp", frameKey: "exp:" + i, meta: it.meta,
       subframes: groupTimes.slice(1).map((tt, q) => ({ tex: texs[q + 1], view: scaleV(viewAt(it, tt, G.fmt, G.fps)) })),
-      post: isPhoto ? null : (x, w, h) => drawMarker(x, w, h, it, v, srcT, G.fps, markerColor()) });
+      pickDets: isPhoto ? null : pickFn(it, srcT), post: isPhoto ? null : (x, w, h) => drawMarker(x, w, h, it, v, srcT, G.fps, markerColor()) });
     E.present(tex); await writer.add(i); if (i % 3 === 0) mirrorProg();
     i++; setProg(i / n, "Cuadro " + i + " de " + n + " · faltan ~" + fmtTime((now() - t0) / i * (n - i)));
   };
@@ -725,7 +769,9 @@ function syncUI() {
   const it = item(), isVid = it && it.kind === "vid";
   $("tabVideo").hidden = !isVid; if (!isVid && activeTab === "video") activeTab = "looks";
   document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === activeTab)));
-  for (const t of ["looks", "layers", "frame", "video", "settings"]) $("panel-" + t).hidden = t !== activeTab;
+  const editing = !!ED.editMode; menv.fps = G.fps; menv.fmt = G.fmt;
+  for (const t of ["looks", "layers", "frame", "video", "settings"]) $("panel-" + t).hidden = editing || t !== activeTab;
+  $("panel-edit").hidden = !editing; $("edView").hidden = !editing; if (editing) ED.edSync();
   document.querySelectorAll(".look").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.name === lookName)));
   $("camBtn").querySelector(".tx").textContent = mode === "cam" ? "Salir" : "Cámara"; $("camBtn").classList.toggle("on", mode === "cam");
   $("qualBtn").textContent = "Vista: " + QUAL[G.prev]; $("qualBtn").classList.toggle("on", G.prev !== "auto");
@@ -743,9 +789,7 @@ function syncUI() {
     const m = motionOf(it);
     $("trimA").value = it.trim[0] / it.dur; $("trimB").value = it.trim[1] / it.dur; paintRange($("trimA")); paintRange($("trimB")); $("trimAV").textContent = fmtS(it.trim[0]); $("trimBV").textContent = fmtS(it.trim[1]);
     chipRow($("speedChips"), [[1, "Normal"], [2, "2×"], [4, "4×"], [8, "8×"], [12, "12×"], [16, "16×"]], () => m.speed, v => { m.speed = +v; video.playbackRate = Math.min(16, m.speed); });
-    chipRow($("mstyleChips"), [["reticle", "Mira"], ["box", "Esquinas"], ["dot", "Punto"]], () => m.mstyle, v => m.mstyle = v);
-    $("stabSw").setAttribute("aria-checked", String(m.stab)); $("lockSw").setAttribute("aria-checked", String(m.lock)); $("markerSw").setAttribute("aria-checked", String(m.marker));
-    syncStabSmooth(); syncMargin(); syncBlend(); syncLockSmooth(); syncTrail(); if (document.activeElement !== $("mtext")) $("mtext").value = m.mtext; motionNotes(it);
+    syncBlend(); for (const f of bound) f(); motionNotes(it);
   }
   $("verNote").textContent = "Turing Studio " + VERSION + " · ONNX Runtime " + ML.ORT_VER + (self.crossOriginIsolated ? " · aislamiento activo (IA multinúcleo)" : "");
 }
@@ -768,4 +812,4 @@ async function initSW() {
 }
 buildLooks(); buildLayers(); syncUI(); syncHist();
 initSW().then(takeShared);
-if (/[?&]debug\b/.test(location.search)) window.__studio = { get stack() { return stack; }, set stack(s) { stack = s; changed(true); }, items, E, R, ML, G, get cur() { return cur; }, select, runExport, openEditor, applyLook: n => applyLook(allLooks().find(l => l.name === n)), get busy() { return busy; } };
+if (/[?&]debug\b/.test(location.search)) window.__studio = { get stack() { return stack; }, set stack(s) { stack = s; changed(true); }, items, E, R, ML, G, get cur() { return cur; }, select, runExport, openEditor, openEdit: ED.openEdit, get editMode() { return ED.editMode; }, applyLook: n => applyLook(allLooks().find(l => l.name === n)), get busy() { return busy; } };

@@ -1,5 +1,5 @@
-// Prueba rápida de las apps en Chromium (Playwright): carga cada página, recorre lo principal de Turing Studio v1
-// y v2 con una foto y un video generados en el navegador, y falla si hay errores de JavaScript.
+// Prueba rápida de las apps en Chromium (Playwright): carga cada página, recorre lo principal de Turing Studio
+// (la versión nueva en /studio/ y la anterior en /studio/v1.html) con una foto y un video generados en el navegador, y falla si hay errores de JavaScript.
 //
 // Uso (desde la raíz del repo):
 //   node tools/smoke-test.mjs              → usa los CDN (necesita acceso a cdn.jsdelivr.net)
@@ -68,7 +68,7 @@ for (const [name, url, ready] of [["Feedback", "/", null], ["YOLO", "/yolo/", ()
 }
 
 // --- Studio ---
-const page = await open("Studio", "/studio/");
+const page = await open("Studio", "/studio/v1.html");
 const shot = n => page.screenshot({ path: path.join(SHOTS, `studio-${n}.png`) });
 // foto y video generados en el navegador (formas que se mueven, para que haya manchas y movimiento de cámara)
 const media = await page.evaluate(async () => {
@@ -134,7 +134,7 @@ await page.click("#resClose");
 
 // --- Studio v2 ---
 {
-const page = await open("Studio v2", "/studio/v2.html");
+const page = await open("Studio v2", "/studio/?debug");
 const shot = n => page.screenshot({ path: path.join(SHOTS, `studio-v2-${n}.png`) });
 await page.setInputFiles("#files", [
   { name: "prueba.jpg", mimeType: "image/jpeg", buffer: Buffer.from(media.img) },
@@ -172,10 +172,43 @@ await page.click("#expBtn");
 if (!(await page.isHidden("#choice"))) await page.click("#choiceActs button:nth-child(1)"); // si hay capas animadas, elige Foto
 await page.waitForSelector("#result:not([hidden])", { timeout: 120000 }).catch(() => fail("Studio v2", "la foto no se exportó"));
 console.log("  " + await page.textContent("#resInfo")); await page.click("#resClose");
+step("Studio v2: editor de punto, clavado con relleno y editor de objetos");
+await page.click(".strip .thumb:nth-child(2)"); await page.waitForTimeout(1500);
+await page.click(".tab[data-tab=video]"); await page.click("#pickBtn"); await page.waitForTimeout(600);
+{ const vb = await page.locator("#edView").boundingBox(); await page.mouse.click(vb.x + vb.width / 2, vb.y + vb.height / 2); }
+await page.click("#edFwd"); await page.waitForSelector("#edFwd:visible", { timeout: 60000 }); await page.waitForTimeout(300);
+console.log("  " + await page.textContent("#edNote")); await shot("editor-punto");
+await page.click("#edCutF"); await page.click("#edUndo"); await page.click("#edDone"); await page.waitForSelector("#panel-edit", { state: "hidden" });
+ok(/trackeado/.test(await page.textContent("#ptState")), "no quedó el punto trackeado: " + await page.textContent("#ptState"));
+await page.click('#panel-video [data-m="lock"]');
+for (const v of ["blur", "black", "mirror"]) { await page.click(`[data-mchips="lockFill"] .chip[data-v="${v}"]`); await page.waitForTimeout(250); }
+console.log("  " + await page.textContent("#lockNote")); await shot("clavado");
+await page.click('#panel-video [data-m="lock"]'); await page.click("#clearPt");
+await page.click("#objsBtn");
+await page.waitForFunction(() => /detectad/i.test(document.getElementById("edNote").textContent), null, { timeout: 180000 }).catch(() => fail("Studio v2", "el editor de objetos no detectó"));
+console.log("  " + await page.textContent("#edNote")); await shot("editor-objetos");
+await page.click("#edDone"); await page.waitForSelector("#panel-edit", { state: "hidden" });
+ok((await names()).includes("Clones"), "el editor de objetos no agregó la capa Clones");
+step("Studio v2: efectos de tiempo y de profundidad");
+await page.click(".tab[data-tab=looks]");
+for (const n of ["Slit-scan", "Tiempo profundo", "Solo lo que se mueve", "Larga exposición", "Estelas de luz", "Derretido", "Curvas de nivel"]) {
+  ok(looks.includes(n), "falta el look " + n); await page.click(`.look:nth-child(${looks.indexOf(n) + 1})`); await page.waitForTimeout(600); }
+await page.evaluate(async () => { const S = window.__studio, w = ms => new Promise(r => setTimeout(r, ms)), s = S.stack, d = s.find(l => l.type === "depthfx");
+  for (const fx of ["fog", "focus", "lines", "map", "cut", "relief", "scan"]) { d.p.fx = fx; S.stack = s; await w(300); } });
+await page.click(`.look:nth-child(${looks.indexOf("Solo lo que se mueve") + 1})`);
+await page.evaluate(async () => { const S = window.__studio, w = ms => new Promise(r => setTimeout(r, ms)), s = S.stack, m = s.find(l => l.type === "onlymove");
+  for (const [k, vs] of [["ref", ["bg", "first", "ago"]], ["view", ["mask", "now", "accum"]], ["bg", ["still", "white", "video", "black"]], ["mix", ["light", "dark", "normal"]]]) for (const v of vs) { m.p[k] = v; S.stack = s; await w(250); } });
+await page.click(`.look:nth-child(${looks.indexOf("Estelas de luz") + 1})`);
+await page.evaluate(async () => { const S = window.__studio, w = ms => new Promise(r => setTimeout(r, ms)), s = S.stack, t = s.find(l => l.type === "trails");
+  for (const v of ["move", "long", "max", "min", "light"]) { t.p.mode = v; S.stack = s; await w(300); } t.p.inf = true; S.stack = s; await w(300); });
+await shot("tiempo");
+await page.click(`.look:nth-child(${looks.indexOf("Slit-scan") + 1})`); await page.click(".tab[data-tab=video]"); await page.click("#prevDraft");
+await page.waitForSelector("#result:not([hidden])", { timeout: 300000 }).catch(() => fail("Studio v2", "la vista previa con slit-scan no terminó"));
+console.log("  slit-scan: " + await page.textContent("#resInfo")); await shot("slitscan-result"); await page.click("#resClose");
 step("Studio v2: video con look Vigilancia, estabilizar y hyperlapse 2×");
 await page.click(".strip .thumb:nth-child(2)"); await page.waitForTimeout(1500);
 await page.click(".tab[data-tab=looks]"); await page.click(`.look:nth-child(${looks.indexOf("Vigilancia") + 1})`);
-await page.click(".tab[data-tab=video]"); await page.click("#stabSw"); await page.click('#speedChips .chip[data-v="2"]');
+await page.click(".tab[data-tab=video]"); await page.click('#panel-video [data-m="stab"]'); await page.click('#speedChips .chip[data-v="2"]');
 await page.click("#prevDraft");
 await page.waitForSelector("#result:not([hidden])", { timeout: 300000 }).catch(() => fail("Studio v2", "la vista previa borrador no terminó"));
 console.log("  borrador: " + await page.textContent("#resInfo")); await page.click("#resClose");

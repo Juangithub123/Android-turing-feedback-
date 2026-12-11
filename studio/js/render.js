@@ -9,6 +9,9 @@ const hexOf = k => (INKS.find(i => i[0] === k) || INKS[1])[2];
 const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
 import { pixelSort, detectBlobs, drawBlobs, newBlobState, drawHud } from "./cpu.js";
 import * as ML from "./ml.js";
+import { segFrame, cutout } from "./objects.js";
+import { PAL_HEX, PAL_NAMES } from "./shaders.js";
+const RING_BUDGET = 200e6; // bytes para el historial de cuadros de cada efecto de tiempo
 
 const PDEF = {}; for (const t in DEFS) { PDEF[t] = {}; for (const d of DEFS[t].params) if (d.k) PDEF[t][d.k] = d; }
 const SINGLE = new Set(["grade", "grain", "dispersion", "vignette", "sharpen", "riso", "dither", "glitch", "displace", "g_key", "g_edges", "g_grad"]);
@@ -34,7 +37,7 @@ export function evalParams(L, t, animating) {
     p[k] = clamp(p[k] + wave(a.s, t * a.f + a.p) * a.a * (d.max - d.min) * 0.5, d.min, d.max); }
   return p;
 }
-export const isAnimated = L => L.on && ((L.anim && Object.keys(L.anim).length > 0) || DEFS[L.type].time || (L.type === "pixelsort" && L.p.anim !== "none") || (L.type === "g_grad" && L.p.noise > 0 && L.p.nspeed > 0));
+export const isAnimated = L => L.on && ((L.anim && Object.keys(L.anim).length > 0) || DEFS[L.type].time || (L.type === "pixelsort" && L.p.anim !== "none") || (L.type === "g_grad" && L.p.noise > 0 && L.p.nspeed > 0) || (L.type === "depthfx" && L.p.speed > 0));
 function uniformsFor(L, p) {
   const u = {};
   for (const d of DEFS[L.type].params) { if (!d.k || d.t === "x" || d.t === "g" || d.t === "h") continue; const v = p[d.k];
@@ -52,7 +55,8 @@ export class Renderer {
     E.on("restored", () => this.reset());
   }
   reset() { // estado entre cuadros (eco, movimiento, manchas, clones, IA)
-    for (const s of this.st.values()) for (const k in s) if (s[k] && s[k].t && s[k].fb !== undefined) this.E.destroy(s[k]);
+    const kill = x => { if (x && x.t && x.fb !== undefined) this.E.destroy(x); };
+    for (const s of this.st.values()) for (const k in s) { const v = s[k]; if (!v || typeof v !== "object") continue; kill(v); if (v.prev && v.cur) { kill(v.prev); kill(v.cur); } }
     this.st.clear(); this.clearCache();
   }
   clearCache() { for (const c of this.cache.values()) this.E.destroy(c.tex); this.cache.clear(); if (this.base) { this.E.destroy(this.base.tex); this.base = null; } }
@@ -114,7 +118,7 @@ export class Renderer {
   _ovCanvas(W, H) { const c = this.ov; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } return c; }
   _view(src, sw, sh, v, mirror, target) {
     const k = target.w / v.sw;
-    this.E.pass("view", target, { uSrcSize: [sw, sh], uCenter: [v.cx, v.cy], uK: k, uAng: v.angle || 0, uMirror: mirror ? 1 : 0 }, { uSrc: src });
+    this.E.pass("view", target, { uSrcSize: [sw, sh], uCenter: [v.cx, v.cy], uK: k, uAng: v.angle || 0, uMirror: mirror ? 1 : 0, uFill: v.fill === "mirror" ? 1 : v.fill === "blur" ? 2 : 0 }, { uSrc: src });
   }
   _common(f, seed) { return { uU: Math.min(f.W, f.H) / 1080, uT: f.t, uFrame: f.frame || 0, uSeed: seed, uOp: 1, uBlend: 0, uMaskMode: 0 }; }
   _wrapU(L, f, guides) {
@@ -183,8 +187,83 @@ export class Renderer {
         drawHud(x, W, H, p, f.meta, f.tSrc != null ? f.tSrc : f.t, f.frame || 0, f.fps || 30, isVideoish(f));
         const ot = this._tmp(W, H); E.upload(ot, c); E.pass("over", out, u, { ...s, uA: ot }); return; }
       case "clones": return this._clones(L, p, cur, out, f, st, u, s);
+      case "slitscan": case "tdisp": {
+        const tk = this._tick(st, f), r = this._ring(st, "ring", W, H, p.dur, f.fps || 30, RING_BUDGET);
+        E.pass(L.type, out, { ...u, ...this._ringU(r, tk.t), uHasGuide: guide ? 1 : 0 }, { ...s, uRing: r, uGuide: guide || cur });
+        if (tk.isNew) this._push(r, cur, tk.t); return; }
+      case "onlymove": return this._onlymove(L, p, cur, out, f, st, u, s);
+      case "trails": return this._trails(L, p, cur, out, f, st, u, s);
+      case "depthfx": {
+        if (!guide) { E.pass("copy", out, {}, { uIn: cur }); return; }
+        let A = cur; if (p.fx === "focus") { A = E.tex(W, H, "rgba8", true); this.frameTex.push(A); E.pass("copy", A, {}, { uIn: cur }); E.mips(A); }
+        E.pass("depthfx", out, u, { ...s, uGuide: guide, uA: A, uPalT: this._pal() }); return; }
     }
     E.pass("copy", out, {}, { uIn: cur });
+  }
+  // ---------- efectos de tiempo: reloj, historial y estados acumulados ----------
+  // un cuadro es "nuevo" si el tiempo avanzó; si salta para atrás o mucho para adelante, se empieza de cero
+  _tick(st, f) {
+    const t = f.t || 0, fps = f.fps || 30;
+    if (st.lastT != null && (t < st.lastT - 1e-4 || t - st.lastT > 0.6)) { st.lastT = null; for (const k in st) { const v = st[k]; if (v && v.arr) v.n = 0; if (v && v.prev && v.cur) v.fresh = true; } }
+    const isNew = st.lastT == null || t > st.lastT + 1e-4, dt = st.lastT == null ? 1 / fps : Math.min(0.6, t - st.lastT);
+    if (isNew) { st.dt = dt; st.lastT = t; } return { t, isNew, d: st.dt || 1 / fps };
+  }
+  // historial circular: guarda un cuadro cada dt; si lo pedido no entra en memoria, baja la resolución
+  _ring(st, key, W, H, dur, fps, budget) {
+    const need = Math.ceil(dur * fps) + 2, N = [8, 16, 32, 64, 96, 128].find(n => n >= need) || 128, dt = Math.max(1 / fps, dur / (N - 2));
+    const q = Math.min(1, Math.sqrt(budget / (4 * N * W * H))), w0 = Math.max(8, Math.round(W * q)), h0 = Math.max(8, Math.round(H * q)); let r = st[key];
+    if (!r || r.N !== N || r.w0 !== w0 || r.h0 !== h0) { if (r) this.E.destroy(r); r = null; let w = w0, h = h0;
+      for (let i = 0; i < 4 && !r; i++) { r = this.E.ring(w, h, N); w = Math.max(8, w >> 1); h = Math.max(8, h >> 1); }
+      if (!r) throw new Error("No hay memoria gráfica para el historial del efecto de tiempo.");
+      Object.assign(r, { w0, h0, n: 0, head: 0, last: 0 }); st[key] = r; }
+    if (Math.abs((r.dt || 0) - dt) > 1e-6) { r.dt = dt; r.n = 0; } return r;
+  }
+  _push(r, src, t) {
+    if (r.n && t < r.last + r.dt * 0.98) return; r.head = r.n ? (r.head + 1) % r.N : 0; r.layer = r.head;
+    this.E.pass("copy", r, {}, { uIn: src }); r.n = Math.min(r.N, r.n + 1); r.last = r.n > 1 && t - r.last < r.dt * 1.5 ? r.last + r.dt : t;
+  }
+  _ringU(r, t) { return { uN: r.N, uHead: r.head, uCnt: r.n, uDt: r.dt, uAge: Math.max(0, t - r.last) }; }
+  // par de texturas que se alternan (estado anterior y actual)
+  _pair(st, key, W, H, fmt) {
+    let s = st[key]; if (s && (s.prev.w !== W || s.prev.h !== H)) { this.E.destroy(s.prev); this.E.destroy(s.cur); s = null; }
+    if (!s) { const a = this.E.tex(W, H, fmt), b = this.E.tex(W, H, fmt); this.E.live.delete(a); this.E.live.delete(b); s = st[key] = { prev: a, cur: b, fresh: true }; } return s;
+  }
+  // avanza un estado acumulado: en un cuadro nuevo lo que era actual pasa a ser el anterior
+  _step(s, isNew, name, u, samp) {
+    if (s.fresh) s.init = true; else if (isNew) { const a = s.prev; s.prev = s.cur; s.cur = a; s.init = false; } s.fresh = false;
+    this.E.pass(name, s.cur, { ...u, uFirst: s.init ? 1 : 0 }, { ...samp, uB: s.prev }); return s.cur;
+  }
+  _onlymove(L, p, cur, out, f, st, u, s) {
+    const E = this.E, { W, H } = f, tk = this._tick(st, f), q = Math.min(1, 480 / Math.max(W, H)), lw = Math.max(8, Math.round(W * q)), lh = Math.max(8, Math.round(H * q));
+    const useBg = p.ref !== "ago", span = p.hole && !useBg ? Math.max(2.5, p.cmp * 3) : p.cmp, wantBg = useBg || p.bg === "still";
+    const low = this._tmp(lw, lh); E.pass("copy", low, {}, { uIn: cur });
+    const r = this._ring(st, "low", lw, lh, span, f.fps || 30, 60e6), bg = wantBg ? this._pair(st, "bg", W, H, "rgba8") : null;
+    const ref = !bg || bg.fresh ? cur : tk.isNew ? bg.cur : bg.init ? cur : bg.prev; // el fondo tal como estaba antes de este cuadro
+    const d1 = this._tmp(lw, lh), d2 = this._tmp(lw, lh);
+    E.pass("mdiff", d1, { ...this._ringU(r, tk.t), uUseBg: useBg ? 1 : 0, uCmp: p.cmp, uSpan: span, uHole: p.hole ? 1 : 0, uThr: p.thr, uSoft: p.soft, uClean: p.clean }, { uIn: low, uB: ref, uRing: r });
+    E.pass("mgrow", d2, { uGrow: p.grow, uClean: p.clean }, { uIn: d1 });
+    if (bg) this._step(bg, tk.isNew, "mbg", { uK: p.ref === "first" ? 0 : 1 - Math.exp(-tk.d / Math.max(0.2, p.ref === "bg" ? p.cmp * 4 : 4)) }, { uIn: cur, uC: d2 });
+    if (tk.isNew) this._push(r, low, tk.t);
+    const A = this._step(this._pair(st, "acc", W, H, "rgba16f"), tk.isNew, "macc", { uFade: p.inf ? 0 : tk.d / Math.max(0.02, p.fade), uMix: ["normal", "light", "dark"].indexOf(p.mix) }, { uIn: cur, uC: d2 });
+    E.pass("onlymove", out, { ...u, uView: ["accum", "mask", "now"].indexOf(p.view), uBgMode: ["black", "white", "video", "still"].indexOf(p.bg), uCol: u.u_col }, { ...s, uMot: A, uB: bg ? bg.cur : cur });
+  }
+  _trails(L, p, cur, out, f, st, u, s) {
+    const E = this.E, { W, H } = f, tk = this._tick(st, f), mode = Math.max(0, ["move", "long", "light", "max", "min"].indexOf(p.mode)); let mk = null;
+    if (mode === 0) { // qué se mueve: diferencia con el cuadro anterior, a baja resolución
+      const q = Math.min(1, 480 / Math.max(W, H)), lw = Math.max(8, Math.round(W * q)), lh = Math.max(8, Math.round(H * q)), low = this._tmp(lw, lh); E.pass("copy", low, {}, { uIn: cur });
+      const prev = st.low && st.low.w === lw && st.low.h === lh ? st.low : low, d1 = this._tmp(lw, lh); mk = this._tmp(lw, lh);
+      E.pass("mdiff", d1, { uUseBg: 1, uCmp: 0, uSpan: 0, uHole: 0, uThr: 0.08, uSoft: 0.08, uClean: 1 }, { uIn: low, uB: prev });
+      E.pass("mgrow", mk, { uGrow: 0, uClean: 1 }, { uIn: d1 });
+      if (tk.isNew) E.pass("copy", this._persist(st, "low", lw, lh), {}, { uIn: low }); }
+    const tr = this._pair(st, "tr", W, H, "rgba16f"); if (tr.mode !== mode) { tr.mode = mode; tr.fresh = true; } if (tr.fresh) tr.n = 1; else if (tk.isNew) tr.n++;
+    const dec = p.inf ? (mode === 1 ? (tr.n - 1) / tr.n : 1) : Math.exp(-tk.d / Math.max(0.02, p.dur * (mode === 1 ? 0.5 : 0.4))); // infinita = promedio de todo lo visto
+    const T = this._step(tr, tk.isNew, "trail", { uMode: mode, uThr: p.thr, uFade: p.inf ? 0 : tk.d / Math.max(0.05, p.dur), uDec: dec }, { uIn: cur, uC: mk || cur });
+    E.pass("trails", out, { ...u, uMode: mode, uAmt: p.amt, uGain: p.gain }, { ...s, uB: T, uC: mk || cur });
+  }
+  _pal() {
+    if (this.palT) return this.palT; const d = new Uint8Array(32 * 6 * 4).fill(255);
+    PAL_NAMES.forEach((n, r) => { const h = PAL_HEX[n]; for (let i = 0; i < 32; i++) for (let c = 0; c < 3; c++) d[(r * 32 + i) * 4 + c] = parseInt(h.substr((i * 3 + c) * 2, 2), 16); });
+    this.palT = this.E.tex(32, 6); this.E.live.delete(this.palT); this.E.upload(this.palT, d, 32, 6); return this.palT;
   }
   _toCanvas(t) { const c = this.img; if (c.width !== t.w || c.height !== t.h) { c.width = t.w; c.height = t.h; }
     const px = this.E.read(t); c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.length), t.w, t.h), 0, 0); return c; }
@@ -238,25 +317,12 @@ export class Renderer {
     if (!f.sync && !this.allowHeavyPreview) { E.pass("copy", out, {}, { uIn: cur }); return; } // se ven en la vista previa renderizada
     st.buf ||= new Map();
     const frame = f.frame || 0, c = this._toCanvas(cur);
-    const S = 480, r = Math.min(S / W, S / H), nw = Math.round(W * r), nh = Math.round(H * r);
-    const lb = ML.letterbox(E.readScaled(cur, nw, nh), nw, nh, S);
-    const seg = await ML.segment(lb.data, S, { conf: 0.35, target: p.target });
-    let cut = null;
-    if (seg.dets.length) {
-      const mc = (st.mc ||= document.createElement("canvas")); mc.width = seg.MW; mc.height = seg.MH;
-      const mx = mc.getContext("2d"), img = mx.createImageData(seg.MW, seg.MH);
-      for (let i = 0; i < seg.mask.length; i++) { const a = clamp((seg.mask[i] / 255 - 0.35) / 0.3, 0, 1) * 255; img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = 255; img.data[i * 4 + 3] = a; }
-      mx.putImageData(img, 0, 0);
-      let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
-      for (const d of seg.dets) { bx0 = Math.min(bx0, (d.x1 - lb.dx) / r); by0 = Math.min(by0, (d.y1 - lb.dy) / r); bx1 = Math.max(bx1, (d.x2 - lb.dx) / r); by1 = Math.max(by1, (d.y2 - lb.dy) / r); }
-      const pad = Math.round(0.02 * Math.min(W, H)), X = clamp(Math.floor(bx0) - pad, 0, W - 1), Y = clamp(Math.floor(by0) - pad, 0, H - 1), X1 = clamp(Math.ceil(bx1) + pad, X + 1, W), Y1 = clamp(Math.ceil(by1) + pad, Y + 1, H);
-      const cw = X1 - X, ch = Y1 - Y, big = document.createElement("canvas"); big.width = cw; big.height = ch; const bx = big.getContext("2d");
-      bx.drawImage(c, X, Y, cw, ch, 0, 0, cw, ch); bx.globalCompositeOperation = "destination-in"; bx.filter = `blur(${Math.max(0.5, Math.min(W, H) / 1080 * 1.5)}px)`;
-      const sc = seg.MW / S, mxx = lb.dx * sc, myy = lb.dy * sc, mw = nw * sc, mh = nh * sc;
-      bx.drawImage(mc, mxx + X / W * mw, myy + Y / H * mh, cw / W * mw, ch / H * mh, 0, 0, cw, ch);
-      cut = { bmp: await createImageBitmap(big), x: X, y: Y };
-      st.buf.set(frame, cut);
-    }
+    const S = +p.res || 480, r = Math.min(S / W, S / H), nw = Math.round(W * r), nh = Math.round(H * r);
+    const lb = ML.letterbox(E.readScaled(cur, nw, nh), nw, nh, S), Rs = await segFrame(lb, W, H, S, p.conf);
+    // qué se clona: los elegidos en el editor (lo resuelve la app, que conoce el video) o un criterio fijo
+    const keep = p.target === "pick" ? (f.pickDets ? f.pickDets(Rs) : []) : p.target === "all" ? Rs.dets
+      : p.target === "largest" ? (Rs.dets.length ? [Rs.dets.reduce((a, b) => (b.x2 - b.x1) * (b.y2 - b.y1) > (a.x2 - a.x1) * (a.y2 - a.y1) ? b : a)] : []) : Rs.dets.filter(d => d.cls === 0);
+    const cut = await cutout(c, W, H, Rs, keep); if (cut) st.buf.set(frame, cut);
     for (const k of [...st.buf.keys()]) if (k < frame - p.n * p.delay) { st.buf.get(k).bmp.close(); st.buf.delete(k); }
     const x = c.getContext("2d"), INK = { blue: "#0078bf", pink: "#ff48b0" };
     const tint = (st.tint ||= document.createElement("canvas")), tx = tint.getContext("2d");
