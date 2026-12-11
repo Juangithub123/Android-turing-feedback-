@@ -314,6 +314,10 @@ async function fetchModel(url,onp){
   return buf;
 }
 const loadingNow=new Map();
+// las sesiones se crean de a una: dos creaciones a la vez hacen fallar a ONNX Runtime
+// ("multiple calls to initWasm") y el modelo quedaba sin cargar aunque la barra desapareciera
+let createChain=Promise.resolve();
+function createSession(buf,opts){ const run=createChain.then(()=>ort.InferenceSession.create(buf,opts)); createChain=run.catch(()=>{}); return run; }
 function showProgress(){
   const vals=[...loadingNow.values()];
   $("pbar").hidden=!vals.length; if(vals.length) $("pbarI").style.width=(vals.reduce((a,b)=>a+b,0)/vals.length*100)+"%";
@@ -329,10 +333,11 @@ function ensureModel(key){
       const buf=await fetchModel(M.url,(f)=>{ loadingNow.set(key,f); showProgress(); });
       loadingNow.set(key,1); showProgress();
       const base={graphOptimizationLevel:"all",...(M.opts||{})};
-      try{ M.sess=await ort.InferenceSession.create(buf,{...base,executionProviders:[b]}); }
-      catch(e){ if(b!=="webgpu") throw e; console.warn("WebGPU falló para "+key,e); M.sess=await ort.InferenceSession.create(buf,{...base,executionProviders:["wasm"]}); }
+      try{ M.sess=await createSession(buf,{...base,executionProviders:[b]}); }
+      catch(e){ if(b!=="webgpu") throw e; console.warn("WebGPU falló para "+key,e); M.sess=await createSession(buf,{...base,executionProviders:["wasm"]}); M.ep="wasm"; }
       if(key==="seg") needSeg=true; else needDepth=true;
-    }catch(e){ console.error(e); toast("No se pudo cargar el modelo de "+M.label+": "+(e.message||e)); }
+    }catch(e){ console.error(e); M.error=e.message||String(e); toast("No se pudo cargar el modelo de "+M.label+": "+M.error,8000);
+      $("backendNote").textContent="Error al cargar "+M.label+": "+M.error; }
     finally{ M.loading=null; loadingNow.delete(key); showProgress(); }
   })();
 }
@@ -620,6 +625,7 @@ function updateStats(){
   for(const [k,M] of Object.entries(MODELS)){
     if(loadingNow.has(k)) ms.push(M.label.slice(0,4)+" "+Math.round(loadingNow.get(k)*100)+"%");
     else if(M.sess&&(k==="seg"?segOn():depthOn())&&M.ms) ms.push((k==="seg"?"seg ":"prof ")+Math.round(M.ms)+" ms");
+    else if(M.sess&&(k==="seg"?segOn():depthOn())) ms.push((k==="seg"?"seg":"prof")+" preparando… (la primera vez tarda)");
   }
   if(ms.length) parts.push(ms.join(" · ")); if(backend) parts[0]+=" · "+(backend==="webgpu"?"GPU":"CPU");
   $("fps").innerHTML=parts.join("<br>");
