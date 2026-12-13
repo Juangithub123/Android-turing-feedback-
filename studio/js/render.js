@@ -17,6 +17,7 @@ const PDEF = {}; for (const t in DEFS) { PDEF[t] = {}; for (const d of DEFS[t].p
 const SINGLE = new Set(["grade", "grain", "dispersion", "vignette", "sharpen", "riso", "dither", "glitch", "displace", "g_key", "g_edges", "g_grad"]);
 const seedOf = id => { let h = 7; for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 9973; return h / 97; };
 const isVideoish = f => f.isVideo || f.live;
+const MAP_BUDGET = 80e6; // bytes de mapas de IA guardados (uno por cuadro, en gris)
 
 // ---------- animación de parámetros ----------
 // anim[k] = { s: forma, f: ciclos por segundo, a: amplitud (0..1 del rango), p: fase (0..1) }
@@ -37,7 +38,7 @@ export function evalParams(L, t, animating) {
     p[k] = clamp(p[k] + wave(a.s, t * a.f + a.p) * a.a * (d.max - d.min) * 0.5, d.min, d.max); }
   return p;
 }
-export const isAnimated = L => L.on && ((L.anim && Object.keys(L.anim).length > 0) || DEFS[L.type].time || (L.type === "pixelsort" && L.p.anim !== "none") || (L.type === "g_grad" && L.p.noise > 0 && L.p.nspeed > 0) || (L.type === "depthfx" && L.p.speed > 0));
+export const isAnimated = L => L.on && ((L.anim && Object.keys(L.anim).length > 0) || DEFS[L.type].time || (L.type === "pixelsort" && L.p.anim !== "none") || (L.type === "g_grad" && L.p.noise > 0 && L.p.nspeed > 0) || ((L.type === "depthfx" || L.type === "lightfx") && L.p.speed > 0));
 function uniformsFor(L, p) {
   const u = {};
   for (const d of DEFS[L.type].params) { if (!d.k || d.t === "x" || d.t === "g" || d.t === "h") continue; const v = p[d.k];
@@ -49,7 +50,7 @@ const levelsFor = (rad, W, H) => clamp(Math.ceil(Math.log2(Math.max(2, (0.004 + 
 
 export class Renderer {
   constructor(E) {
-    this.E = E; this.st = new Map(); this.cache = new Map(); this.frameTex = []; this.base = null;
+    this.E = E; this.st = new Map(); this.cache = new Map(); this.maps = new Map(); this.mapBytes = 0; this.frameTex = []; this.base = null;
     this.ov = document.createElement("canvas"); this.img = document.createElement("canvas");
     this.onAsync = () => { }; this.times = {}; this.asyncVer = new Map(); this.allowHeavyPreview = false;
     E.on("restored", () => this.reset());
@@ -91,7 +92,7 @@ export class Renderer {
       if (!L.on || !DEFS[L.type]) continue;
       if (DEFS[L.type].video && !isVideoish(f)) continue;
       const p = evalParams(L, f.t, f.animating);
-      const refs = [L.mask && L.mask.src, p.g].filter(x => x && x !== "none" && x !== "luma");
+      const refs = [L.mask && L.mask.src, p.g, p.g2].filter(x => x && x !== "none" && x !== "luma");
       const prevKey = key;
       key = JSON.stringify([key, L.type, L.p, L.op, L.blend, L.out, L.mask, refs.map(r => gkeys.get(r) || ""), this.asyncVer.get(L.id) || 0, isAnimated(L) && f.animating ? f.t : 0]);
       f.inKey = f.still ? hashStr(prevKey) : f.frameKey;
@@ -199,6 +200,8 @@ export class Renderer {
         if (!guide) { E.pass("copy", out, {}, { uIn: cur }); return; }
         let A = cur; if (p.fx === "focus") { A = E.tex(W, H, "rgba8", true); this.frameTex.push(A); E.pass("copy", A, {}, { uIn: cur }); E.mips(A); }
         E.pass("depthfx", out, u, { ...s, uGuide: guide, uA: A, uPalT: this._pal() }); return; }
+      case "lightfx": { const g2 = p.g2 && guides.get(p.g2);
+        E.pass("lightfx", out, { ...u, uHasD: guide ? 1 : 0, uHasS: g2 ? 1 : 0 }, { ...s, uGuide: guide || cur, uSeg: g2 || cur }); return; }
     }
     E.pass("copy", out, {}, { uIn: cur });
   }
@@ -275,9 +278,11 @@ export class Renderer {
     const E = this.E, key = p.model === "fast" ? "depthFast" : "depth", res = +p.mres || 266;
     const fk = f.inKey + "|" + key + "|" + res;
     const want = st.depthKey !== fk && (!f.sync || !st.map || ((f.frame || 0) % Math.max(1, p.every | 0, f.mlEvery || 1) === 0) || !isVideoish(f));
-    const pair = f.live && !f.sync;
+    const pair = f.live && !f.sync, ck = this._mapKey(L, p, f, "d|" + key + "|" + res);
+    if (ck && this._fromCache(L, st, ck)) st.depthKey = fk; // ya calculado para este cuadro: no se vuelve a pedir a la IA
+    const want2 = st.depthKey !== fk && want;
     // en la vista previa, una sola inferencia a la vez: si no, cada cuadro encola otra y el mapa se atrasa cada vez más
-    if (want && (f.sync || !st.pending)) {
+    if (want2 && (f.sync || !st.pending)) {
       const [mw, mh] = ML.depthInputSize(key, f.W, f.H, res), rgba = E.readScaled(cur, mw, mh);
       const snap = pair ? this._snap(st, cur) : null;
       const job = ML.depthRaw(key, rgba, mw, mh).then(r => {
@@ -289,6 +294,7 @@ export class Renderer {
         st.raw = v; const px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { const b = (v[i] * 255) | 0; px[j] = px[j + 1] = px[j + 2] = b; px[j + 3] = 255; }
         if (!st.map || st.map.w !== r.w || st.map.h !== r.h) { if (st.map) E.destroy(st.map); st.map = E.tex(r.w, r.h); E.live.delete(st.map); }
         E.upload(st.map, px, r.w, r.h); st.depthKey = fk; this.asyncVer.set(L.id, (this.asyncVer.get(L.id) || 0) + 1);
+        if (ck) { this._toCache(ck, px, r.w, r.h, null); st.ck = ck; }
       });
       if (f.sync) await job;
       else { st.pending = job.catch(e => console.warn(e)).finally(() => { st.pending = null; this.onAsync(L.id); }); st.depthKey = "pendiente:" + fk; }
@@ -299,6 +305,35 @@ export class Renderer {
     E.pass("g_map", tmp, { ...u, uMode: 0, uXf: [1, 1, 0, 0], uOp: 1, uBlend: 0, uMaskMode: 0 }, { uIn: cur, uA: st.map });
     if (p.smooth > 0) { const pyr = E.pyramid(tmp, Math.max(1, Math.round(p.smooth * 5))); this.frameTex.push(pyr); E.pass("blur", out, this._common(f, 0), { uIn: tmp, uA: pyr }); }
   }
+  // ---------- caché de mapas de la IA ----------
+  // La clave es el cuadro de origen (archivo, tiempo, encuadre) y no las capas de arriba: mover la capa, cambiar otros efectos,
+  // volver a pasar por un cuadro o exportar no vuelve a correr la IA. En la cámara en vivo no se guarda (no se repite nada).
+  _mapKey(L, p, f, kind) {
+    if (p.cache === false || f.live || f.mapSrc == null) return null;
+    const v = f.view, r = x => Math.round(x * 1000);
+    return kind + "|" + f.mapSrc + "|" + Math.round((f.mapT || 0) * 60) + "|" + (f.subframes ? f.subframes.length : 0) + "|" +
+      [r(v.cx / f.srcW), r(v.cy / f.srcH), r(v.sw / f.srcW), r((v.sh || 0) / f.srcH), r(v.angle || 0), v.fill || "", f.mirror ? 1 : 0, r(f.W / f.H)].join(",");
+  }
+  _fromCache(L, st, ck) {
+    if (st.ck === ck && st.map) return true;
+    const c = this.maps.get(ck); if (!c) return false;
+    this.maps.delete(ck); this.maps.set(ck, c); // más reciente al final
+    const E = this.E, n = c.w * c.h, px = new Uint8Array(n * 4);
+    for (let i = 0, j = 0; i < n; i++, j += 4) { px[j] = px[j + 1] = px[j + 2] = c.g[i]; px[j + 3] = 255; }
+    if (!st.map || st.map.w !== c.w || st.map.h !== c.h) { if (st.map) E.destroy(st.map); st.map = E.tex(c.w, c.h); E.live.delete(st.map); }
+    E.upload(st.map, px, c.w, c.h); if (c.xf) st.xf = c.xf; st.ck = ck; this.asyncVer.set(L.id, (this.asyncVer.get(L.id) || 0) + 1);
+    return true;
+  }
+  _toCache(ck, px, w, h, xf) {
+    const n = w * h, g = new Uint8Array(n); for (let i = 0; i < n; i++) g[i] = px[i * 4];
+    const old = this.maps.get(ck); if (old) { this.mapBytes -= old.g.length; this.maps.delete(ck); }
+    this.maps.set(ck, { g, w, h, xf }); this.mapBytes += n;
+    for (const [k, c] of this.maps) { if (this.mapBytes <= MAP_BUDGET) break; this.maps.delete(k); this.mapBytes -= c.g.length; } // descarta los más viejos
+  }
+  // cuántos mapas hay guardados de un tipo ("d" profundidad, "s" segmentación) y borrarlos
+  mapCount(kind) { let n = 0; for (const k of this.maps.keys()) if (k[0] === kind) n++; return n; }
+  clearMaps(kind) { for (const [k, c] of [...this.maps]) if (!kind || k[0] === kind) { this.maps.delete(k); this.mapBytes -= c.g.length; } for (const st of this.st.values()) st.ck = null; }
+
   // copia del cuadro que entra a la IA (dos texturas que se alternan: la que se muestra y la que se está procesando)
   _snap(st, cur) {
     const E = this.E, n = st.shown === st.snapA ? "snapB" : "snapA";
@@ -317,6 +352,8 @@ export class Renderer {
   // ---------- IA: segmentación ----------
   async _seg(L, p, cur, out, f, st, u) {
     const E = this.E, S = f.sync ? 480 : 320, fk = f.inKey + "|" + S + "|" + p.target + "|" + p.conf;
+    const ck = this._mapKey(L, p, f, "s|" + S + "|" + p.target + "|" + p.conf);
+    if (ck && this._fromCache(L, st, ck)) st.segKey = fk;
     if (st.segKey !== fk && (f.sync || !st.pending) && !(f.sync && st.map && isVideoish(f) && (f.frame || 0) % (f.mlEvery || 1))) {
       const r = Math.min(S / f.W, S / f.H), nw = Math.max(1, Math.round(f.W * r)), nh = Math.max(1, Math.round(f.H * r));
       const lb = ML.letterbox(E.readScaled(cur, nw, nh), nw, nh, S), snap = f.live && !f.sync ? this._snap(st, cur) : null;
@@ -325,6 +362,7 @@ export class Renderer {
         const n = res.MW * res.MH, px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { px[j] = px[j + 1] = px[j + 2] = res.mask[i]; px[j + 3] = 255; }
         if (!st.map || st.map.w !== res.MW || st.map.h !== res.MH) { if (st.map) E.destroy(st.map); st.map = E.tex(res.MW, res.MH); E.live.delete(st.map); }
         E.upload(st.map, px, res.MW, res.MH); st.xf = [nw / S, nh / S, lb.dx / S, lb.dy / S]; st.segKey = fk; this.asyncVer.set(L.id, (this.asyncVer.get(L.id) || 0) + 1);
+        if (ck) { this._toCache(ck, px, res.MW, res.MH, st.xf); st.ck = ck; }
       });
       if (f.sync) await job; else { st.pending = job.catch(e => console.warn(e)).finally(() => { st.pending = null; this.onAsync(L.id); }); st.segKey = "pendiente:" + fk; }
     }

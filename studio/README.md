@@ -13,7 +13,7 @@ App para darle una identidad visual a fotos y videos (ya sacados o en vivo con l
 
 ## Capas
 
-Las capas se aplican **de arriba hacia abajo**, como en Photoshop o Snapseed. Arrastrá desde **≡** (o usá ▲▼) para cambiar el orden, tocá **●** para apagar una, y tocá su nombre para editarla. En el editor: **Duplicar** (para corrección por zonas, por ejemplo dos Revelados con máscaras distintas), **Subir**, **Bajar** y **Eliminar**. **↶ ↷** deshacen y rehacen.
+Las capas se aplican **de arriba hacia abajo**, como en Photoshop o Snapseed. Arrastrá desde **≡** (o usá ▲▼) para cambiar el orden, tocá **●** para apagar una, y tocá su nombre para editarla. **⧉** duplica la capa justo debajo, con todos sus parámetros, animaciones, mezcla y máscara (también está **Duplicar** en el editor): sirve para corrección por zonas, por ejemplo dos Revelados con máscaras distintas, o para probar una variante de un efecto. En el editor, **Subir**, **Bajar** y **Eliminar**. **↶ ↷** deshacen y rehacen.
 
 Cada capa tiene, además de sus controles:
 
@@ -27,6 +27,7 @@ Cada capa tiene, además de sus controles:
 Calculan un mapa que no se ve: lo usan las capas de **abajo** como máscara, para ordenar píxeles, desplazar o detectar manchas.
 
 - **Profundidad** (IA): modelo **rápido** (MiDaS small, 17 MB) o **preciso** (Depth Anything V2, 27 MB); rango **Lejos desde / Cerca hasta**, curva, invertir, suavizado espacial y en el tiempo, y **Calcular cada** N cuadros en video.
+- **Guardar los mapas** (Profundidad y Personas y objetos, prendido de entrada): cada mapa se guarda según el cuadro de origen y el encuadre, no según las capas de arriba. Mover la capa, duplicarla, cambiar otros efectos, volver a pasar por un cuadro del video o exportar usan el mapa guardado sin volver a correr la IA (hasta unos 80 MB; se descartan primero los más viejos). **Recalcular mapas** en el editor los borra y los vuelve a calcular. En la cámara en vivo no se guardan.
 - **Personas y objetos** (IA, YOLO11n-seg): qué segmentar, confianza, borde suave, agrandar.
 - **Movimiento**, **Luz o color**, **Bordes** y **Degradado** (lineal o radial, para tilt-shift).
 
@@ -55,6 +56,7 @@ Ejemplo: *Profundidad (Lejos 20%, Cerca 70%) → Pixel sorting guiado por Profun
   - **Solo lo que se mueve:** deja ver lo que se mueve y acumula su recorrido. Muestra el acumulado, la máscara o solo el ahora, sobre negro, blanco, el video o el fondo quieto. Compara con hace un momento, un fondo aprendido o el primer cuadro; umbral, suavidad, limpieza, agrandar, memoria (o infinita) y qué gana al superponerse.
   - **Estelas:** de movimiento, larga exposición, estelas de luz, lo claro o lo oscuro; duración (o infinita), brillo y cantidad.
 - **Profundidad:** **Efectos de profundidad** sobre una guía Profundidad: niebla, foco (desenfoque según la distancia), curvas de nivel, mapa de color (6 paletas), recorte, relieve y escáner, con distancia, rango y velocidad.
+  - **Luz extrema:** looks muy gráficos con una guía Profundidad (volumen y planos) y, opcional, una guía Personas y objetos (qué es el sujeto; sin ella se recorta por distancia con **Corte**). Estilos: **Cuartos de color** (planos de luz saturada que se mezclan en las paredes inclinadas, con las personas en silueta), **Riso** (el sujeto con un degradé violeta-rojo-naranja y punteado sobre un fondo plano) e **Inflado brillante** (volumen tipo globo o cromo con brillo especular y halo de color en el fondo). Tono, variedad de color, volumen, brillo, fondo, halo, grano y giro de colores en el tiempo. Looks: *Cuartos de luz*, *Flor riso*, *Inflado brillante*. La segmentación reconoce personas y objetos comunes (no flores): para una flor o un objeto aislado conviene recortar por distancia.
 - **Superposición:** Manchas (detecta y sigue movimiento, luz, color, bordes o una guía; formas, rellenos, uniones, estelas, etiquetas) y Archivo (fecha, GPS, código de tiempo, marcas, texto).
 
 ## Vista previa rápida
