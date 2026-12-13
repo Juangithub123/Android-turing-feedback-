@@ -94,7 +94,7 @@ export class Renderer {
       const p = evalParams(L, f.t, f.animating);
       const refs = [L.mask && L.mask.src, p.g, p.g2].filter(x => x && x !== "none" && x !== "luma");
       const prevKey = key;
-      key = JSON.stringify([key, L.type, L.p, L.op, L.blend, L.out, L.mask, refs.map(r => gkeys.get(r) || ""), this.asyncVer.get(L.id) || 0, isAnimated(L) && f.animating ? f.t : 0]);
+      key = JSON.stringify([key, L.type, L.p, L.op, L.blend, L.out, L.mask, refs.map(r => gkeys.get(r) || ""), this.asyncVer.get(L.id) || 0, isAnimated(L) && f.animating ? f.t : 0, L.type === "g_seg" && L.p.target === "pick" ? f.cutRev || 0 : 0]);
       f.inKey = f.still ? hashStr(prevKey) : f.frameKey;
       const t0 = now();
       let out;
@@ -305,6 +305,19 @@ export class Renderer {
     E.pass("g_map", tmp, { ...u, uMode: 0, uXf: [1, 1, 0, 0], uOp: 1, uBlend: 0, uMaskMode: 0 }, { uIn: cur, uA: st.map });
     if (p.smooth > 0) { const pyr = E.pyramid(tmp, Math.max(1, Math.round(p.smooth * 5))); this.frameTex.push(pyr); E.pass("blur", out, this._common(f, 0), { uIn: tmp, uA: pyr }); }
   }
+  // recorte elegido a mano (tocando la imagen): la máscara está sobre el cuadro original y se encuadra igual que la imagen
+  _pick(L, p, cur, out, f, st, u) {
+    const E = this.E, m = f.cutMask ? f.cutMask(f.mapT || 0) : null;
+    if (!m) { E.pass("solid", out, { uC: [0, 0, 0, 1] }); return; } // nada elegido en este momento
+    if (st.pickId !== m.id) {
+      const n = m.w * m.h, px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { px[j] = px[j + 1] = px[j + 2] = m.a[i]; px[j + 3] = 255; }
+      if (!st.pick || st.pick.w !== m.w || st.pick.h !== m.h) { if (st.pick) E.destroy(st.pick); st.pick = E.tex(m.w, m.h); E.live.delete(st.pick); }
+      E.upload(st.pick, px, m.w, m.h); st.pickId = m.id;
+    }
+    const framed = this._tmp(f.W, f.H); this._view(st.pick, f.srcW, f.srcH, f.view, f.mirror, framed);
+    E.pass("g_map", out, { ...u, uMode: 1, uXf: [1, 1, 0, 0], uOp: 1, uBlend: 0, uMaskMode: 0 }, { uIn: cur, uA: framed });
+  }
+
   // ---------- caché de mapas de la IA ----------
   // La clave es el cuadro de origen (archivo, tiempo, encuadre) y no las capas de arriba: mover la capa, cambiar otros efectos,
   // volver a pasar por un cuadro o exportar no vuelve a correr la IA. En la cámara en vivo no se guarda (no se repite nada).
@@ -351,6 +364,7 @@ export class Renderer {
 
   // ---------- IA: segmentación ----------
   async _seg(L, p, cur, out, f, st, u) {
+    if (p.target === "pick") return this._pick(L, p, cur, out, f, st, u);
     const E = this.E, S = f.sync ? 480 : 320, fk = f.inKey + "|" + S + "|" + p.target + "|" + p.conf;
     const ck = this._mapKey(L, p, f, "s|" + S + "|" + p.target + "|" + p.conf);
     if (ck && this._fromCache(L, st, ck)) st.segKey = fk;

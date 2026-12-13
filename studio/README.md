@@ -28,7 +28,7 @@ Calculan un mapa que no se ve: lo usan las capas de **abajo** como máscara, par
 
 - **Profundidad** (IA): modelo **rápido** (MiDaS small, 17 MB) o **preciso** (Depth Anything V2, 27 MB); rango **Lejos desde / Cerca hasta**, curva, invertir, suavizado espacial y en el tiempo, y **Calcular cada** N cuadros en video.
 - **Guardar los mapas** (Profundidad y Personas y objetos, prendido de entrada): cada mapa se guarda según el cuadro de origen y el encuadre, no según las capas de arriba. Mover la capa, duplicarla, cambiar otros efectos, volver a pasar por un cuadro del video o exportar usan el mapa guardado sin volver a correr la IA (hasta unos 80 MB; se descartan primero los más viejos). **Recalcular mapas** en el editor los borra y los vuelve a calcular. En la cámara en vivo no se guardan.
-- **Personas y objetos** (IA, YOLO11n-seg): qué segmentar, confianza, borde suave, agrandar.
+- **Personas y objetos** (IA, YOLO11n-seg): qué segmentar (personas, todo lo detectado, el más grande o **elegido a mano**), confianza, borde suave, agrandar. Reconoce las 80 categorías de COCO; para cualquier otra cosa, **Elegir tocando la imagen** (ver *Recorte tocando la imagen*).
 - **Movimiento**, **Luz o color**, **Bordes** y **Degradado** (lineal o radial, para tilt-shift).
 
 Ejemplo: *Profundidad (Lejos 20%, Cerca 70%) → Pixel sorting guiado por Profundidad → Revelado*. El sorting solo ordena la franja de distancia elegida y el revelado se aplica encima de todo.
@@ -56,7 +56,7 @@ Ejemplo: *Profundidad (Lejos 20%, Cerca 70%) → Pixel sorting guiado por Profun
   - **Solo lo que se mueve:** deja ver lo que se mueve y acumula su recorrido. Muestra el acumulado, la máscara o solo el ahora, sobre negro, blanco, el video o el fondo quieto. Compara con hace un momento, un fondo aprendido o el primer cuadro; umbral, suavidad, limpieza, agrandar, memoria (o infinita) y qué gana al superponerse.
   - **Estelas:** de movimiento, larga exposición, estelas de luz, lo claro o lo oscuro; duración (o infinita), brillo y cantidad.
 - **Profundidad:** **Efectos de profundidad** sobre una guía Profundidad: niebla, foco (desenfoque según la distancia), curvas de nivel, mapa de color (6 paletas), recorte, relieve y escáner, con distancia, rango y velocidad.
-  - **Luz extrema:** looks muy gráficos con una guía Profundidad (volumen y planos) y, opcional, una guía Personas y objetos (qué es el sujeto; sin ella se recorta por distancia con **Corte**). Estilos: **Cuartos de color** (planos de luz saturada que se mezclan en las paredes inclinadas, con las personas en silueta), **Riso** (el sujeto con un degradé violeta-rojo-naranja y punteado sobre un fondo plano) e **Inflado brillante** (volumen tipo globo o cromo con brillo especular y halo de color en el fondo). Tono, variedad de color, volumen, brillo, fondo, halo, grano y giro de colores en el tiempo. Looks: *Cuartos de luz*, *Flor riso*, *Inflado brillante*. La segmentación reconoce personas y objetos comunes (no flores): para una flor o un objeto aislado conviene recortar por distancia.
+  - **Luz extrema:** looks muy gráficos con una guía Profundidad (volumen y planos) y, opcional, una guía Personas y objetos (qué es el sujeto; sin ella se recorta por distancia con **Corte**). Estilos: **Cuartos de color** (planos de luz saturada que se mezclan en las paredes inclinadas, con las personas en silueta), **Riso** (el sujeto con un degradé violeta-rojo-naranja y punteado sobre un fondo plano) e **Inflado brillante** (volumen tipo globo o cromo con brillo especular y halo de color en el fondo). Tono, variedad de color, volumen, brillo, fondo, halo, grano y giro de colores en el tiempo. Looks: *Cuartos de luz*, *Flor riso*, *Inflado brillante*. Para una flor o cualquier cosa que la segmentación no reconoce: guía Personas y objetos con **Elegir tocando la imagen**, o recortar por distancia.
 - **Superposición:** Manchas (detecta y sigue movimiento, luz, color, bordes o una guía; formas, rellenos, uniones, estelas, etiquetas) y Archivo (fecha, GPS, código de tiempo, marcas, texto).
 
 ## Vista previa rápida
@@ -92,6 +92,16 @@ Ocupa toda la pantalla. Tocá la imagen sobre algo con contraste (un borde, una 
 ### Clones: elegir qué se clona
 
 **Video → Elegir qué se clona** (o **Elegir objetos en el video** en la capa Clones) abre el editor de objetos y agrega la capa Clones si no está. Detecta en cada cuadro: tocá un objeto para sumarlo (cada elegido tiene su color y se sigue solo en el resto del video). Tocá uno elegido para seleccionarlo y **Quitar**lo, o **Cortar** desde acá o hasta acá si después agarra otra cosa. **Detectar todo el video** revisa el tramo entero; si no, lo que falte se detecta al exportar.
+
+### Recorte tocando la imagen
+
+En la guía **Personas y objetos**, **Elegir tocando la imagen** abre el editor de recorte (foto o video) y pone la guía en *Elegido a mano*. Usa **MobileSAM** (Segment Anything liviano, 45 MB la primera vez, Apache-2.0, tomado del paquete `@geti-ui/smart-tools`): recorta lo que toques, sea lo que sea.
+- **Tocar** suma una zona; con **− Restar**, tocar saca lo que sobra; tocar un punto que ya está lo quita. Con un solo toque se queda con el objeto entero que contiene el punto (la flor, no un pétalo); con más puntos, afina.
+- Cada cuadro se **lee** una vez (la parte lenta: unos segundos en CPU, menos en GPU) y después cada toque tarda una fracción de segundo.
+- En video, cada cuadro con puntos es un **keyframe** (rombo en la línea de tiempo). **Trackear ▶/◀** lleva el recorte cuadro a cuadro (caja y punto de la máscara anterior más la máscara misma) hasta el próximo keyframe, el final, o hasta que se pierde (cambio brusco de tamaño o poca confianza). Si se corre: **Detener**, tocá para corregir ese cuadro (queda como keyframe) y seguí.
+- **◀ Cortar / Cortar ▶** borra el recorte hacia un lado, **Borrar ◆** quita un keyframe, **Ir a lo dudoso** salta a lo que tiene poca confianza o no tiene recorte, **Deshacer** vuelve atrás y **Zoom** acerca al último punto.
+- **Qué cuadros recortar** (30, 15, 10, 5 o 2 por segundo): entre dos cuadros recortados la máscara se funde. Más cuadros sigue mejor lo rápido pero tarda más.
+- El recorte se guarda sobre el cuadro original: se encuadra igual que la imagen (zoom, giro, estabilización, espejo) y lo usa la exportación.
 
 ## Cámara en vivo
 
