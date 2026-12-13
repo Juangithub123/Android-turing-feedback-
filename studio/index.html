@@ -339,6 +339,12 @@ pre.bench{white-space:pre-wrap;font:400 10px/1.5 var(--mono);background:rgba(232
       <div class="row"><div class="lab">Qué cuadros trackear</div><div class="chips" data-mchips="trate"></div></div>
       <p class="note">Más <em>área</em> aguanta movimientos bruscos, pero puede saltar a algo parecido. Más <em>exigencia</em> frena antes si duda. <em>Solo los que quedan</em> trackea nada más que los cuadros del video acelerado: es más rápido, pero hay saltos grandes entre uno y otro. Con más por segundo se pierde menos.</p>
     </div>
+    <div id="edCutBox" hidden>
+      <div class="row"><div class="lab">Al tocar</div><div class="chips" id="edSign"><button class="chip" data-v="1">＋ Sumar</button><button class="chip" data-v="0">− Restar</button></div></div>
+      <div class="row" id="edCutStepRow"><div class="lab">Qué cuadros recortar</div><div class="chips" id="edCutStep"></div></div>
+      <div class="acts"><button class="act ghost" id="edCutClear">Borrar todo el recorte</button></div>
+      <p class="note">Cada cuadro se lee una vez (la parte lenta) y después cada toque tarda una fracción de segundo. <em>Trackear</em> sigue el recorte hasta el próximo keyframe; si se corre, tocá Detener, corregí el cuadro tocando la imagen (queda como keyframe) y seguí. Más cuadros por segundo sigue mejor lo que se mueve rápido, pero tarda más.</p>
+    </div>
     <div id="edObjsBox" hidden>
       <div class="row"><div class="lab">Qué clonar</div><div class="chips" id="edTarget"></div></div>
       <div class="row"><div class="lab">Confianza mínima <b id="edConfV"></b></div><input type="range" id="edConf" min="0.1" max="0.8" step="0.01"></div>

@@ -189,6 +189,15 @@ await page.waitForFunction(() => /detectad/i.test(document.getElementById("edNot
 console.log("  " + await page.textContent("#edNote")); await shot("editor-objetos");
 await page.click("#edDone"); await page.waitForSelector("#panel-edit", { state: "hidden" });
 ok((await names()).includes("Clones"), "el editor de objetos no agregó la capa Clones");
+step("Studio v2: recorte tocando la imagen (MobileSAM), trackeo y cortes");
+await page.evaluate(() => window.__studio.openEdit("cut")); await page.waitForSelector("#edCutBox:visible");
+{ const vb = await page.locator("#edView").boundingBox(); await page.mouse.click(vb.x + vb.width / 2, vb.y + vb.height / 2); }
+await page.waitForFunction(() => /Keyframe/.test(document.getElementById("edNote").textContent), null, { timeout: 240000 }).catch(() => fail("Studio v2", "el recorte no respondió al toque"));
+console.log("  " + await page.textContent("#edNote"));
+await page.click("#edFwd"); await page.waitForTimeout(8000); if (await page.locator("#edStop").isVisible()) await page.click("#edStop");
+await page.waitForSelector("#edFwd:visible", { timeout: 120000 }); console.log("  " + await page.textContent("#edNote")); await shot("editor-recorte");
+await page.click("#edCutF"); await page.click("#edUndo"); await page.click("#edDone"); await page.waitForSelector("#panel-edit", { state: "hidden" });
+ok(await page.evaluate(() => { const it = window.__studio.items.find(i => i.cut); return !!(it && it.cut.fr.size); }), "no quedó el recorte guardado");
 step("Studio v2: efectos de tiempo y de profundidad");
 await page.click(".tab[data-tab=looks]");
 for (const n of ["Slit-scan", "Tiempo profundo", "Solo lo que se mueve", "Larga exposición", "Estelas de luz", "Derretido", "Curvas de nivel"]) {

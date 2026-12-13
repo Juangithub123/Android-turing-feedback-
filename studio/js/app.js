@@ -8,10 +8,11 @@ import { readMeta, probeVideo, readFrames, VideoWriter, hasWebCodecs, seekEl, ge
 import { env as menv, FORMATS, cropRect, outSize, viewAt, toSrc, motionOf, analyze, analysisNeeded, analysisReady, drawMarker, hasTrack, trackCover, trackGrid, lockInfo } from "./motion.js";
 import * as ED from "./editor.js";
 import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./objects.js";
+import { cutMaskAt } from "./cutout.js";
 import { fmtDate, fmtGps } from "./cpu.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "2.2.0";
+export const VERSION = "2.3.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -149,7 +150,7 @@ function frameInfo(it) {
 async function loop() {
   requestAnimationFrame(loop);
   const it = item(); if (!it || busy || rendering || E.lost) return;
-  if (ED.editMode) { if (it.kind === "vid") ED.editLoop(it); return; } // el editor dibuja en su propio lienzo
+  if (ED.editMode) { if (it.kind === "vid" || ED.editMode === "cut") ED.editLoop(it); return; } // el editor dibuja en su propio lienzo
   let need = dirty;
   if (it.kind === "vid") {
     const tt = video.currentTime;
@@ -166,7 +167,7 @@ async function loop() {
     if (!srcTex) { dirty = true; return; }
     const [W, H] = previewDims(it), fi = frameInfo(it), v = it.kind === "cam" ? camView(it) : viewAt(it, fi.srcT, G.fmt, G.fps);
     const tex = await R.render({ srcTex, srcW: srcTex.w, srcH: srcTex.h, view: v, mirror: it.kind === "cam" && cam.facing === "user", W, H, stack, t: fi.t, tSrc: fi.tSrc, frame: fi.frame, fps: G.fps,
-      animating: fi.animating, sync: false, isVideo: it.kind === "vid", live: it.kind === "cam", still: it.kind === "img", srcKey: it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: fi.srcT, frameKey: it.id + ":" + fi.frame + ":" + (it.kind === "img" ? 0 : srcKey),
+      animating: fi.animating, sync: false, isVideo: it.kind === "vid", live: it.kind === "cam", still: it.kind === "img", srcKey: it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: fi.srcT, cutMask: t => cutMaskAt(it, t), cutRev: it.cut ? it.cut.rev : 0, frameKey: it.id + ":" + fi.frame + ":" + (it.kind === "img" ? 0 : srcKey),
       meta: it.meta, viewGuide, bypass: showOrig, pickDets: pickFn(it, fi.srcT), post: it.kind === "vid" ? (x, w, h) => drawMarker(x, w, h, it, v, fi.srcT, G.fps, markerColor()) : null });
     E.present(tex);
     if (cam.rec) cam.recDraw();
@@ -405,7 +406,13 @@ function openEditor(id) {
     const cr = document.createElement("div"); cr.className = "acts"; const cn = document.createElement("span"); cn.className = "note"; cn.id = "edMaps";
     const rb = document.createElement("button"); rb.className = "act ghost"; rb.textContent = "Recalcular mapas";
     rb.addEventListener("click", () => { R.clearMaps(L.type === "g_depth" ? "d" : "s"); R.reset(); dirty = true; refreshEditorStatus(); toast("Se vuelven a calcular", 1200); });
-    cr.append(rb, cn); ed.appendChild(cr); }
+    cr.append(rb, cn); ed.appendChild(cr);
+    if (L.type === "g_seg") { // recorte tocando la imagen
+      const pr = document.createElement("div"); pr.className = "acts"; const pb = document.createElement("button"); pb.className = "act pri"; pb.textContent = "Elegir tocando la imagen";
+      pb.addEventListener("click", () => { const it = item(); if (!it || it.kind === "cam") { toast("Abrí una foto o un video."); return; } if (L.p.target !== "pick") { L.p.target = "pick"; commit(); } ED.openEdit("cut"); });
+      const pn = document.createElement("p"); pn.className = "note"; const it = item(), c = it && it.cut;
+      pn.textContent = "Para cualquier cosa (una flor, una pared, el cielo): tocás lo que querés y, en video, lo seguís con keyframes. " + (c && c.fr.size ? "Este " + (it.kind === "vid" ? "video" : "archivo") + " tiene recorte en " + c.fr.size + (c.fr.size === 1 ? " cuadro." : " cuadros.") : "Todavía no hay nada elegido en este archivo.");
+      pr.appendChild(pb); ed.append(pr, pn); } }
   const rows = []; // filas con condición "when"
   for (const pd of d.params) {
     if (pd.t === "h") { const s = document.createElement("div"); s.className = "sec"; s.textContent = pd.l; ed.appendChild(s); continue; }
@@ -507,7 +514,7 @@ function openEditor(id) {
 }
 function refreshEditorStatus() {
   const el = $("edStatus"), L = stack.find(l => l.id === selId); if (!el || !L) return;
-  const key = L.type === "g_depth" ? (L.p.model === "fast" ? "depthFast" : "depth") : "seg", m = ML.model(key);
+  const key = L.type === "g_depth" ? (L.p.model === "fast" ? "depthFast" : "depth") : L.p.target === "pick" ? "samEnc" : "seg", m = ML.model(key);
   el.textContent = m.state === "ready" ? "Modelo listo en " + (m.ep === "webgpu" ? "GPU" : "CPU") + " · " + Math.round(m.ms) + " ms por cuadro." : m.state === "error" ? "Error del modelo: " + m.err :
     m.state === "idle" ? "El modelo (" + ML.MODELS[key].mb + " MB) se baja la primera vez que se usa." : "Preparando el modelo…";
   const mc = $("edMaps"); if (mc) { const n = R.mapCount(L.type === "g_depth" ? "d" : "s"); mc.textContent = L.p.cache === false ? "Sin guardar: se calcula cada vez." : n ? n + (n === 1 ? " mapa guardado" : " mapas guardados") : "Todavía no hay mapas guardados."; }
@@ -658,7 +665,7 @@ const toBlob = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
 async function renderPhoto(it, name) {
   const [W, H] = outSize(it, G.fmt, G.size); R.reset();
   const st = E.sourceTex(null, it.w, it.h); E.upload(st, it.bitmap);
-  const tex = await R.render({ srcTex: st, srcW: it.w, srcH: it.h, view: viewAt(it, 0, G.fmt, G.fps), W, H, stack, t: 0, frame: 0, fps: G.fps, animating: false, sync: true, still: true, srcKey: "exp:" + it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: 0, frameKey: "exp", meta: it.meta });
+  const tex = await R.render({ srcTex: st, srcW: it.w, srcH: it.h, view: viewAt(it, 0, G.fmt, G.fps), W, H, stack, t: 0, frame: 0, fps: G.fps, animating: false, sync: true, still: true, srcKey: "exp:" + it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: 0, cutMask: t => cutMaskAt(it, t), cutRev: it.cut ? it.cut.rev : 0, frameKey: "exp", meta: it.meta });
   E.present(tex); const blob = await toBlob(E.canvas, "image/jpeg", 0.95); E.destroy(st); R.reset(); srcKey = null;
   return new File([blob], name || "turing-" + baseName(it) + "-" + stamp() + ".jpg", { type: "image/jpeg" });
 }
@@ -684,7 +691,7 @@ async function renderVideo(it, kind) {
   const step = async (groupTimes) => {
     const srcT = groupTimes[0], v = viewAt(it, srcT, G.fmt, G.fps), dense = kind === "draft" ? 2 : 1;
     const tex = await R.render({ srcTex: isPhoto ? photoTex : texs[0], srcW: isPhoto ? it.w : dw, srcH: isPhoto ? it.h : dh, view: isPhoto ? v : scaleV(v), W, H, stack, t: i / fps, tSrc: srcT - a0, frame: i, fps,
-      animating: true, sync: true, mlEvery: dense, isVideo: !isPhoto, still: false, srcKey: "exp", mapSrc: it.id, mapT: isPhoto ? 0 : srcT, frameKey: "exp:" + i, meta: it.meta,
+      animating: true, sync: true, mlEvery: dense, isVideo: !isPhoto, still: false, srcKey: "exp", mapSrc: it.id, mapT: isPhoto ? 0 : srcT, cutMask: t => cutMaskAt(it, t), cutRev: it.cut ? it.cut.rev : 0, frameKey: "exp:" + i, meta: it.meta,
       subframes: groupTimes.slice(1).map((tt, q) => ({ tex: texs[q + 1], view: scaleV(viewAt(it, tt, G.fmt, G.fps)) })),
       pickDets: isPhoto ? null : pickFn(it, srcT), post: isPhoto ? null : (x, w, h) => drawMarker(x, w, h, it, v, srcT, G.fps, markerColor()) });
     E.present(tex); await writer.add(i); if (i % 3 === 0) mirrorProg();

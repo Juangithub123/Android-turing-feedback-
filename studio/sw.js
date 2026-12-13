@@ -7,10 +7,10 @@
    3) Guarda la app y las librerías del CDN (versiones fijas) para abrir rápido y funcionar sin conexión.
       Los modelos los guarda la propia app en otra caché ("turing-vision-models"). */
 const SHARE_CACHE = "turing-studio-shared";
-const SHELL = "turing-studio-shell-v2.2.0";
+const SHELL = "turing-studio-shell-v2.3.0";
 const LIBS = "turing-studio-libs-v1";
 const SHELL_FILES = ["./", "index.html", "fx.js", "v1.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
-  "js/app.js", "js/util.js", "js/catalog.js", "js/shaders.js", "js/engine.js", "js/render.js", "js/cpu.js", "js/ml.js", "js/media.js", "js/motion.js", "js/bench.js", "js/editor.js", "js/objects.js"];
+  "js/app.js", "js/util.js", "js/catalog.js", "js/shaders.js", "js/engine.js", "js/render.js", "js/cpu.js", "js/ml.js", "js/media.js", "js/motion.js", "js/bench.js", "js/editor.js", "js/objects.js", "js/cutout.js"];
 
 self.addEventListener("install", e => {
   self.skipWaiting();

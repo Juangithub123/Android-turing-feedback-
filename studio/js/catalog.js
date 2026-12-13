@@ -211,9 +211,9 @@ export const DEFS = {
   g_motion: { name: "Movimiento", cat: "guide", kind: "multi", cost: 0.5, guide: true, time: true, desc: "lo que cambia entre cuadros", params: [
     R("gain", "Sensibilidad", 0.5, 10, 4, 0.1, "x"), R("memory", "Memoria", 0, 0.98, 0.6), R("blur", "Suavizado", 0, 1, 0.3)] },
   g_seg: { name: "Personas y objetos", cat: "guide", kind: "ml", cost: 5, guide: true, desc: "máscara de segmentación (IA)", params: [
-    C("target", "Qué", [["person", "Personas"], ["all", "Todo lo detectado"], ["largest", "El más grande"]], "person"),
-    R("conf", "Confianza mín.", 0.1, 0.9, 0.35), R("soft", "Borde suave", 0, 1, 0.3), R("grow", "Agrandar", -1, 1, 0, 0.01, "pm"),
-    S("cache", "Guardar los mapas", true, { hint: "cada cuadro se calcula una sola vez: podés mover la capa o cambiar otros efectos sin esperar a la IA" })] },
+    C("target", "Qué", [["person", "Personas"], ["all", "Todo lo detectado"], ["largest", "El más grande"], ["pick", "Elegido a mano"]], "person"),
+    R("conf", "Confianza mín.", 0.1, 0.9, 0.35, 0.01, null, { when: "target!pick" }), R("soft", "Borde suave", 0, 1, 0.3), R("grow", "Agrandar", -1, 1, 0, 0.01, "pm"),
+    S("cache", "Guardar los mapas", true, { when: "target!pick", hint: "cada cuadro se calcula una sola vez: podés mover la capa o cambiar otros efectos sin esperar a la IA" })] },
   g_key: { name: "Luz o color", cat: "guide", kind: "gpu", cost: 0.3, guide: true, desc: "selecciona por luz, tono o saturación", params: [
     C("mode", "Por", [["luma", "Luz"], ["hue", "Tono"], ["sat", "Saturación"]], "luma"),
     R("lo", "Desde", 0, 1, 0.5, 0.01, null, { when: "mode!hue" }), R("hi", "Hasta", 0, 1, 1, 0.01, null, { when: "mode!hue" }),

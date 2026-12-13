@@ -15,6 +15,9 @@ export const MODELS = {
   depth: { url: new URL("../../vision/depth-anything-v2-small-q8.onnx", import.meta.url).href, label: "profundidad precisa", mb: 27, kind: "depth", opts: { extra: { session: { disable_quant_qdq: "1" } } } },
   depthFast: { url: new URL("../models/midas-small-q8.onnx", import.meta.url).href, label: "profundidad rápida", mb: 17, kind: "depth", fixed: 256, opts: { extra: { session: { disable_quant_qdq: "1" } } } },
   seg: { url: new URL("../../vision/yolo11n-seg.onnx", import.meta.url).href, label: "segmentación", mb: 12, kind: "seg" },
+  // recorte tocando la imagen: MobileSAM (codificador, una vez por cuadro) + decodificador de SAM (rápido, en CPU, una vez por toque)
+  samEnc: { url: new URL("../models/mobile-sam-encoder.onnx", import.meta.url).href, label: "recorte (lectura del cuadro)", mb: 28, kind: "samenc", fixed: 1024 },
+  samDec: { url: new URL("../models/sam-decoder.onnx", import.meta.url).href, label: "recorte", mb: 17, kind: "samdec", cpu: true },
 };
 export const settings = { ep: "auto" }; // "auto" | "webgpu" | "wasm" (lo cambia la app desde Ajustes)
 
@@ -49,7 +52,7 @@ class Model {
   status(s, extra) { this.state = s; events.emit("status", this.key, this.info(extra)); }
   async chooseEp() {
     const gpu = await gpuAvailable();
-    if (settings.ep === "wasm" || !gpu) return "wasm";
+    if (settings.ep === "wasm" || !gpu || this.def.cpu) return "wasm";
     if (settings.ep === "webgpu") return "webgpu";
     const pr = profile().ep || {}; return pr[this.key] || "webgpu";
   }
@@ -88,6 +91,7 @@ class Model {
   }
   create(ort, buf, e) { return serialCreate(() => ort.InferenceSession.create(buf, { executionProviders: [e], graphOptimizationLevel: "all", ...(this.def.opts || {}) })); }
   async warmup(ort) {
+    if (this.def.kind === "samdec") { const t0 = performance.now(); await this.sess.run(samFeeds(ort, new Float32Array(256 * 64 * 64), [{ x: 512, y: 512, l: 1 }], null, null, 64, 64)); this.ms = performance.now() - t0; return; }
     const [w, h] = this.def.kind === "seg" ? [320, 320] : this.def.fixed ? [this.def.fixed, this.def.fixed] : [266, 266];
     const t0 = performance.now(); await this.sess.run({ [this.sess.inputNames[0]]: new ort.Tensor("float32", new Float32Array(3 * w * h).fill(0.4), [1, 3, h, w]) });
     this.ms = performance.now() - t0;
@@ -202,3 +206,47 @@ export function maskSig(R, d, px) {
   if (n) for (let i = 0; i < 64; i++) h[i] /= n; return h;
 }
 export const COCO = ["persona","bicicleta","auto","moto","avión","colectivo","tren","camión","barco","semáforo","hidrante","señal de pare","parquímetro","banco","pájaro","gato","perro","caballo","oveja","vaca","elefante","oso","cebra","jirafa","mochila","paraguas","cartera","corbata","valija","frisbee","esquís","snowboard","pelota","barrilete","bate","guante","skate","tabla de surf","raqueta","botella","copa","taza","tenedor","cuchillo","cuchara","bol","banana","manzana","sándwich","naranja","brócoli","zanahoria","pancho","pizza","dona","torta","silla","sillón","planta","cama","mesa","inodoro","tele","notebook","mouse","control remoto","teclado","celular","microondas","horno","tostadora","pileta","heladera","libro","reloj","florero","tijera","peluche","secador","cepillo de dientes"];
+
+// ---------- recorte tocando la imagen (Segment Anything: MobileSAM) ----------
+// La imagen va con el lado largo a 1024 y relleno abajo/derecha hasta 1024×1024. Los puntos y la caja van en esas coordenadas.
+export const SAM = 1024, SAM_LOW = 256;
+export function samSize(w, h) { const k = SAM / Math.max(w, h); return [Math.round(w * k), Math.round(h * k)]; }
+// rgba: w×h ya escalado con samSize. Devuelve el "embedding" del cuadro (se calcula una vez y sirve para todos los toques)
+export async function samEncode(rgba, w, h) {
+  const m = model("samEnc"); await m.load(); const ort = m.ort, A = SAM * SAM, inp = new Float32Array(3 * A);
+  const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * SAM + x, j = (y * w + x) * 4; for (let c = 0; c < 3; c++) inp[c * A + i] = (rgba[j + c] / 255 - mean[c]) / std[c]; }
+  const out = (await m.run({ [m.sess.inputNames[0]]: new ort.Tensor("float32", inp, [1, 3, SAM, SAM]) }))[m.sess.outputNames[0]];
+  return { data: out.data.slice ? out.data.slice() : Float32Array.from(out.data), dims: out.dims.slice(), w, h };
+}
+function samFeeds(ort, emb, pts, box, prev, ow, oh, dims = [1, 256, 64, 64]) {
+  const c = [], l = [];
+  for (const p of pts) { c.push(p.x, p.y); l.push(p.l); }
+  if (box) { c.push(box[0], box[1], box[2], box[3]); l.push(2, 3); } else { c.push(0, 0); l.push(-1); }
+  return {
+    image_embeddings: new ort.Tensor("float32", emb, dims),
+    point_coords: new ort.Tensor("float32", new Float32Array(c), [1, l.length, 2]),
+    point_labels: new ort.Tensor("float32", new Float32Array(l), [1, l.length]),
+    mask_input: new ort.Tensor("float32", prev || new Float32Array(SAM_LOW * SAM_LOW), [1, 1, SAM_LOW, SAM_LOW]),
+    has_mask_input: new ort.Tensor("float32", new Float32Array([prev ? 1 : 0]), [1]),
+    orig_im_size: new ort.Tensor("float32", new Float32Array([oh, ow]), [2]),
+  };
+}
+// enc: resultado de samEncode. pts: [{x, y, l: 1 sumar / 0 restar}] en coordenadas de enc (w×h). box: [x0, y0, x1, y1] o null.
+// prev: máscara de baja resolución anterior (afina o sigue). Devuelve la máscara (0..255, mw×mh) con la misma forma que el cuadro.
+export async function samDecode(enc, pts, box, prev, mw, mh, opts = {}) {
+  const m = model("samDec"); await m.load(); const ort = m.ort;
+  const res = await m.run(samFeeds(ort, enc.data, pts, box, prev, mw, mh, enc.dims));
+  const masks = res.masks, iou = res.iou_predictions.data, low = res.low_res_masks;
+  const H = masks.dims[2], W = masks.dims[3], n = W * H, md = masks.data, a = new Uint8Array(n);
+  let bi = 0; for (let i = 1; i < iou.length; i++) if (iou[i] > iou[bi]) bi = i;
+  // un solo toque es ambiguo (¿el pétalo o la flor?): entre las opciones casi tan seguras como la mejor, la más grande.
+  // Con más puntos o con caja, la de mayor confianza.
+  // Tiene que incluir el punto tocado y no ser casi toda la imagen (eso suele ser el fondo).
+  if (opts.whole && iou.length > 1) { const areaOf = i => { let c = 0; for (let j = 0; j < n; j++) if (md[i * n + j] > 0) c++; return c; };
+    const at = opts.whole, px = Math.min(W - 1, Math.max(0, Math.round(at.x * W))), py = Math.min(H - 1, Math.max(0, Math.round(at.y * H))), has = i => md[i * n + py * W + px] > 0;
+    let ba = has(bi) ? areaOf(bi) : -1; for (let i = 0; i < iou.length; i++) if (i !== bi && iou[i] >= Math.max(0.75, iou[bi] - 0.15) && has(i)) { const ar = areaOf(i); if (ar > ba && ar < n * 0.6) { ba = ar; bi = i; } } }
+  let area = 0; for (let i = 0; i < n; i++) { const v = md[bi * n + i], s = 1 / (1 + Math.exp(-v * 2)); a[i] = s * 255; if (v > 0) area++; }
+  const ln = SAM_LOW * SAM_LOW, lowOut = Float32Array.from(low.data.subarray ? low.data.subarray(bi * ln, bi * ln + ln) : Array.prototype.slice.call(low.data, bi * ln, bi * ln + ln));
+  return { w: W, h: H, a, low: lowOut, iou: iou[bi], area: area / n, pick: bi, cands: Array.from(iou, (v, i) => { let c = 0; for (let j = 0; j < n; j++) if (md[i * n + j] > 0) c++; return [+v.toFixed(3), +(c / n).toFixed(3)]; }) };
+}
