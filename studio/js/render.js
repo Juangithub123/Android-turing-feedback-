@@ -104,6 +104,8 @@ export class Renderer {
       } else { out = this._tmp(W, H); await this._layer(L, p, cur, out, guides, f); }
       this.times[L.id] = now() - t0;
       if (L.out === "guide") { guides.set(L.id, out); gkeys.set(L.id, key); } else cur = out;
+      // cámara en vivo: la IA tarda; desde acá se sigue con el cuadro que generó el mapa, así imagen y mapa coinciden
+      if (this.paired) { cur = this.paired; this.paired = null; }
     }
     // 3) superposición final (marcador del punto seguido)
     if (f.post) {
@@ -273,24 +275,42 @@ export class Renderer {
     const E = this.E, key = p.model === "fast" ? "depthFast" : "depth", res = +p.mres || 266;
     const fk = f.inKey + "|" + key + "|" + res;
     const want = st.depthKey !== fk && (!f.sync || !st.map || ((f.frame || 0) % Math.max(1, p.every | 0, f.mlEvery || 1) === 0) || !isVideoish(f));
-    if (want) {
+    const pair = f.live && !f.sync;
+    // en la vista previa, una sola inferencia a la vez: si no, cada cuadro encola otra y el mapa se atrasa cada vez más
+    if (want && (f.sync || !st.pending)) {
       const [mw, mh] = ML.depthInputSize(key, f.W, f.H, res), rgba = E.readScaled(cur, mw, mh);
+      const snap = pair ? this._snap(st, cur) : null;
       const job = ML.depthRaw(key, rgba, mw, mh).then(r => {
+        if (snap) st.shown = snap;
         const live = isVideoish(f) && st.map;
         let lo = r.lo, hi = r.hi; if (live && st.lo != null) { lo = st.lo + (lo - st.lo) * 0.3; hi = st.hi + (hi - st.hi) * 0.3; } st.lo = lo; st.hi = hi;
-        const n = r.w * r.h, k = 1 / Math.max(1e-6, hi - lo), tw = clamp(p.temporal, 0, 0.9), blend = isVideoish(f) && st.raw && st.raw.length === n && tw > 0;
+        const n = r.w * r.h, k = 1 / Math.max(1e-6, hi - lo), tw = pair ? 0 : clamp(p.temporal, 0, 0.9), blend = isVideoish(f) && st.raw && st.raw.length === n && tw > 0;
         const v = new Float32Array(n); for (let i = 0; i < n; i++) { let x = (r.data[i] - lo) * k; x = x < 0 ? 0 : x > 1 ? 1 : x; v[i] = blend ? st.raw[i] * tw + x * (1 - tw) : x; }
         st.raw = v; const px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { const b = (v[i] * 255) | 0; px[j] = px[j + 1] = px[j + 2] = b; px[j + 3] = 255; }
         if (!st.map || st.map.w !== r.w || st.map.h !== r.h) { if (st.map) E.destroy(st.map); st.map = E.tex(r.w, r.h); E.live.delete(st.map); }
         E.upload(st.map, px, r.w, r.h); st.depthKey = fk; this.asyncVer.set(L.id, (this.asyncVer.get(L.id) || 0) + 1);
       });
       if (f.sync) await job;
-      else if (!st.pending) { st.pending = job.catch(e => console.warn(e)).finally(() => { st.pending = null; this.onAsync(L.id); }); st.depthKey = "pendiente:" + fk; }
+      else { st.pending = job.catch(e => console.warn(e)).finally(() => { st.pending = null; this.onAsync(L.id); }); st.depthKey = "pendiente:" + fk; }
     }
     if (!st.map) return this._neutral(out);
+    if (pair) cur = this._pairWith(st, cur, f);
     const tmp = p.smooth > 0 ? this._tmp(f.W, f.H) : out;
     E.pass("g_map", tmp, { ...u, uMode: 0, uXf: [1, 1, 0, 0], uOp: 1, uBlend: 0, uMaskMode: 0 }, { uIn: cur, uA: st.map });
     if (p.smooth > 0) { const pyr = E.pyramid(tmp, Math.max(1, Math.round(p.smooth * 5))); this.frameTex.push(pyr); E.pass("blur", out, this._common(f, 0), { uIn: tmp, uA: pyr }); }
+  }
+  // copia del cuadro que entra a la IA (dos texturas que se alternan: la que se muestra y la que se está procesando)
+  _snap(st, cur) {
+    const E = this.E, n = st.shown === st.snapA ? "snapB" : "snapA";
+    if (st[n] && (st[n].w !== cur.w || st[n].h !== cur.h)) { E.destroy(st[n]); if (st.shown === st[n]) st.shown = null; st[n] = null; }
+    if (!st[n]) { st[n] = E.tex(cur.w, cur.h); E.live.delete(st[n]); }
+    E.pass("copy", st[n], {}, { uIn: cur }); return st[n];
+  }
+  // el cuadro que va con el mapa actual (reescalado si la vista previa cambió de tamaño); si todavía no hay, el cuadro de ahora
+  _pairWith(st, cur, f) {
+    let t = st.shown; if (!t || !t.t) return cur;
+    if (t.w !== f.W || t.h !== f.H) { const n = this._tmp(f.W, f.H); this.E.pass("copy", n, {}, { uIn: t }); t = n; }
+    this.paired = t; return t;
   }
   _neutral(out) { this.E.pass("solid", out, { uC: [0.5, 0.5, 0.5, 1] }); } // mapa gris mientras la IA todavía no respondió
 
@@ -299,8 +319,9 @@ export class Renderer {
     const E = this.E, S = f.sync ? 480 : 320, fk = f.inKey + "|" + S + "|" + p.target + "|" + p.conf;
     if (st.segKey !== fk && (f.sync || !st.pending) && !(f.sync && st.map && isVideoish(f) && (f.frame || 0) % (f.mlEvery || 1))) {
       const r = Math.min(S / f.W, S / f.H), nw = Math.max(1, Math.round(f.W * r)), nh = Math.max(1, Math.round(f.H * r));
-      const lb = ML.letterbox(E.readScaled(cur, nw, nh), nw, nh, S);
+      const lb = ML.letterbox(E.readScaled(cur, nw, nh), nw, nh, S), snap = f.live && !f.sync ? this._snap(st, cur) : null;
       const job = ML.segment(lb.data, S, { conf: p.conf, target: p.target }).then(res => {
+        if (snap) st.shown = snap;
         const n = res.MW * res.MH, px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { px[j] = px[j + 1] = px[j + 2] = res.mask[i]; px[j + 3] = 255; }
         if (!st.map || st.map.w !== res.MW || st.map.h !== res.MH) { if (st.map) E.destroy(st.map); st.map = E.tex(res.MW, res.MH); E.live.delete(st.map); }
         E.upload(st.map, px, res.MW, res.MH); st.xf = [nw / S, nh / S, lb.dx / S, lb.dy / S]; st.segKey = fk; this.asyncVer.set(L.id, (this.asyncVer.get(L.id) || 0) + 1);
@@ -308,6 +329,7 @@ export class Renderer {
       if (f.sync) await job; else { st.pending = job.catch(e => console.warn(e)).finally(() => { st.pending = null; this.onAsync(L.id); }); st.segKey = "pendiente:" + fk; }
     }
     if (!st.map) return this._neutral(out);
+    if (f.live && !f.sync) cur = this._pairWith(st, cur, f);
     E.pass("g_map", out, { ...u, uMode: 1, uXf: st.xf, uOp: 1, uBlend: 0, uMaskMode: 0 }, { uIn: cur, uA: st.map });
   }
 

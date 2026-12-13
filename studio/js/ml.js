@@ -18,15 +18,17 @@ export const MODELS = {
 };
 export const settings = { ep: "auto" }; // "auto" | "webgpu" | "wasm" (lo cambia la app desde Ajustes)
 
-let ortP = null;
+// Dos instancias de ONNX Runtime: la de GPU (ort.webgpu) y una solo de CPU (ort.wasm). Son módulos WASM separados: si una
+// inferencia de WebGPU se cuelga (el teléfono no responde), no arrastra a la CPU, que antes quedaba esperando atrás de ella.
 export function threads() { return self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1; }
-export function getOrt() {
-  if (!ortP) ortP = import(ORT_BASE + "ort.webgpu.min.mjs").then(m => {
+const ortPs = {};
+export function getOrt(kind = "gpu") {
+  if (!ortPs[kind]) ortPs[kind] = import(ORT_BASE + (kind === "cpu" ? "ort.wasm.min.mjs" : "ort.webgpu.min.mjs")).then(m => {
     const ort = m.InferenceSession ? m : m.default;
     ort.env.wasm.wasmPaths = ORT_BASE; ort.env.wasm.numThreads = threads(); ort.env.logLevel = "error";
     return ort;
-  }).catch(e => { ortP = null; throw new Error("no se pudo cargar ONNX Runtime (¿sin conexión?): " + e.message); });
-  return ortP;
+  }).catch(e => { ortPs[kind] = null; throw new Error("no se pudo cargar ONNX Runtime (¿sin conexión?): " + e.message); });
+  return ortPs[kind];
 }
 let gpuP = null;
 export function gpuAvailable() {
@@ -37,7 +39,8 @@ export const profile = () => store.get(PROFILE_KEY, {});
 export const saveProfile = p => store.set(PROFILE_KEY, { ...profile(), ...p });
 
 let createChain = Promise.resolve();
-function serialCreate(fn) { const r = createChain.then(fn); createChain = r.catch(() => { }); return r; }
+// una creación que no termina no bloquea a las demás: la fila sigue a los 60 s
+function serialCreate(fn) { const r = createChain.then(fn); createChain = Promise.race([r.catch(() => { }), new Promise(res => setTimeout(res, 60000))]); return r; }
 const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
 
 class Model {
@@ -54,44 +57,67 @@ class Model {
     if (this.sess) return Promise.resolve(this);
     if (this.loading) return this.loading;
     this.loading = (async () => {
+      let ep = null, note = "";
+      // mientras prepara, muestra cuántos segundos lleva: así se ve si está avanzando o trabado
+      let tick = null;
       try {
         this.err = null;
-        const ort = await getOrt();
         const buf = await fetchCached(this.def.url, "turing-vision-models", f => this.status("downloading", { progress: f }));
-        let ep = await this.chooseEp();
-        this.status("preparing", { ep });
-        const make = e => serialCreate(() => ort.InferenceSession.create(buf, { executionProviders: [e], graphOptimizationLevel: "all", ...(this.def.opts || {}) }));
+        ep = await this.chooseEp(); this.status("preparing", { ep, secs: 0 }); const t1 = performance.now();
+        tick = setInterval(() => this.status("preparing", { ep, note, secs: Math.round((performance.now() - t1) / 1000) }), 1000);
+        const make = e => e === "webgpu" ? getOrt("gpu").then(ort => this.create(ort, buf, e)) : getOrt("cpu").then(ort => this.create(ort, buf, e));
         try {
-          this.sess = await make(ep); this.ep = ep;
-          await withTimeout(this.warmup(ort), ep === "webgpu" ? 30000 : 120000, "la primera inferencia tardó demasiado");
+          this.ort = await getOrt(ep === "webgpu" ? "gpu" : "cpu"); note = "creando la sesión";
+          this.sess = await withTimeout(make(ep), 60000, "crear la sesión tardó demasiado"); this.ep = ep; note = "primera inferencia";
+          await withTimeout(this.warmup(this.ort), ep === "webgpu" ? 30000 : 120000, "la primera inferencia tardó demasiado");
         } catch (e) {
           if (ep !== "webgpu") throw e;
           console.warn("WebGPU falló para " + this.key + ", sigo en CPU:", e);
-          this.status("preparing", { ep: "wasm", note: "WebGPU falló (" + e.message + "): uso la CPU" });
+          try { this.sess && this.sess.release && this.sess.release(); } catch { }
+          this.sess = null; ep = "wasm"; note = "WebGPU falló (" + e.message + "): uso la CPU";
           const pr = profile(); saveProfile({ ep: { ...(pr.ep || {}), [this.key]: "wasm" } });
-          this.sess = await make("wasm"); this.ep = "wasm"; await this.warmup(ort);
+          this.ort = await getOrt("cpu"); this.sess = await withTimeout(make("wasm"), 60000, "crear la sesión en CPU tardó demasiado"); this.ep = "wasm";
+          await withTimeout(this.warmup(this.ort), 120000, "la primera inferencia en CPU tardó demasiado");
         }
         this.status("ready");
         return this;
       } catch (e) { this.err = e.message || String(e); this.sess = null; this.status("error"); throw e; }
-      finally { this.loading = null; }
+      finally { clearInterval(tick); this.loading = null; }
     })();
     return this.loading;
   }
+  create(ort, buf, e) { return serialCreate(() => ort.InferenceSession.create(buf, { executionProviders: [e], graphOptimizationLevel: "all", ...(this.def.opts || {}) })); }
   async warmup(ort) {
     const [w, h] = this.def.kind === "seg" ? [320, 320] : this.def.fixed ? [this.def.fixed, this.def.fixed] : [266, 266];
     const t0 = performance.now(); await this.sess.run({ [this.sess.inputNames[0]]: new ort.Tensor("float32", new Float32Array(3 * w * h).fill(0.4), [1, 3, h, w]) });
     this.ms = performance.now() - t0;
   }
-  // las inferencias de un mismo modelo van en fila
+  // las inferencias de un mismo modelo van en fila. En GPU, una que no termina (driver colgado) no deja la fila trabada
+  // para siempre: pasado el límite, el modelo se rearma en la CPU y lo recuerda para la próxima
   run(feeds) {
-    const r = this.runQ.then(async () => { const t0 = performance.now(); const out = await this.sess.run(feeds); const dt = performance.now() - t0; this.ms = this.ms ? this.ms * 0.7 + dt * 0.3 : dt; return out; });
+    const r = this.runQ.then(async () => {
+      if (!this.sess) throw new Error("el modelo se está rearmando");
+      const t0 = performance.now(), gpu = this.ep === "webgpu", sess = this.sess;
+      try {
+        const out = gpu ? await withTimeout(sess.run(feeds), Math.min(60000, Math.max(15000, this.ms * 10)), "una inferencia en WebGPU no terminó") : await sess.run(feeds);
+        const dt = performance.now() - t0; this.ms = this.ms ? this.ms * 0.7 + dt * 0.3 : dt; return out;
+      } catch (e) { if (gpu && this.sess === sess) this.toCpu(e); throw e; }
+    });
     this.runQ = r.catch(() => { }); return r;
+  }
+  toCpu(e) {
+    console.warn("WebGPU se colgó o falló en " + this.key + ", paso a la CPU:", e);
+    const pr = profile(); saveProfile({ ep: { ...(pr.ep || {}), [this.key]: "wasm" } });
+    if (settings.ep === "webgpu") settings.ep = "auto";
+    this.sess = null; this.ep = null; this.err = null; // no se libera: si la GPU está colgada, liberar también se cuelga
+    this.status("idle", { note: "WebGPU se trabó: sigo en CPU" }); this.load().catch(() => { });
   }
   dispose() { try { this.sess && this.sess.release && this.sess.release(); } catch { } this.sess = null; this.state = "idle"; }
 }
 const models = {};
 export const model = key => (models[key] ||= new Model(key));
+// ¿hay algún modelo preparándose? (la vista previa baja el ritmo para no competir por la GPU)
+export const loadingNow = () => Object.values(models).some(m => m.loading);
 export function resetModels() { for (const m of Object.values(models)) m.dispose(); }
 
 // ---------- profundidad ----------
@@ -103,7 +129,7 @@ export function depthInputSize(key, w, h, res = 266) {
 }
 // rgba: RGBA de w×h ya escalado al tamaño de entrada. Devuelve profundidad relativa inversa (más alto = más cerca) y percentiles.
 export async function depthRaw(key, rgba, w, h) {
-  const m = model(key); await m.load(); const ort = await getOrt();
+  const m = model(key); await m.load(); const ort = m.ort;
   const A = w * h, inp = new Float32Array(3 * A), mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
   for (let i = 0, j = 0; i < A; i++, j += 4) for (let c = 0; c < 3; c++) inp[c * A + i] = (rgba[j + c] / 255 - mean[c]) / std[c];
   const out = (await m.run({ [m.sess.inputNames[0]]: new ort.Tensor("float32", inp, [1, 3, h, w]) }))[m.sess.outputNames[0]];
@@ -115,7 +141,7 @@ export async function depthRaw(key, rgba, w, h) {
 // ---------- segmentación ----------
 // rgba: S×S con la imagen en letterbox (gris 114 alrededor). Devuelve detecciones (en píxeles de S) y la máscara combinada
 export async function segment(rgba, S, { conf = 0.35, target = "person", maxDet = 12 } = {}) {
-  const m = model("seg"); await m.load(); const ort = await getOrt();
+  const m = model("seg"); await m.load(); const ort = m.ort;
   const A = S * S, inp = new Float32Array(3 * A);
   for (let i = 0, j = 0; i < A; i++, j += 4) { inp[i] = rgba[j] / 255; inp[i + A] = rgba[j + 1] / 255; inp[i + 2 * A] = rgba[j + 2] / 255; }
   const res = await m.run({ [m.sess.inputNames[0]]: new ort.Tensor("float32", inp, [1, 3, S, S]) });
@@ -149,7 +175,7 @@ export function letterbox(rgba, nw, nh, S) {
 // Como segment(), pero devuelve cada detección con sus coeficientes para armar su propia máscara (detMask).
 // Cajas en píxeles del letterbox S×S. dets.l = [x1,y1,x2,y2].
 export async function segDetect(rgba, S, { conf = 0.35, maxDet = 24 } = {}) {
-  const m = model("seg"); await m.load(); const ort = await getOrt();
+  const m = model("seg"); await m.load(); const ort = m.ort;
   const A = S * S, inp = new Float32Array(3 * A);
   for (let i = 0, j = 0; i < A; i++, j += 4) { inp[i] = rgba[j] / 255; inp[i + A] = rgba[j + 1] / 255; inp[i + 2 * A] = rgba[j + 2] / 255; }
   const res = await m.run({ [m.sess.inputNames[0]]: new ort.Tensor("float32", inp, [1, 3, S, S]) });

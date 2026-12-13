@@ -11,7 +11,7 @@ import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./obje
 import { fmtDate, fmtGps } from "./cpu.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "2.1.0";
+export const VERSION = "2.1.1";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -124,7 +124,7 @@ $("files").addEventListener("change", e => { const f = e.target.files; if (f && 
 
 // ---------- vista previa ----------
 let busy = false, rendering = false, showOrig = false, autoScale = store.get("turing-studio-device-v1", {}).autoScale || 1, emaMs = 0, lastScaleChange = 0;
-let photoPlay = true, photoT0 = now(), viewGuide = null, lastVidT = -1, frameCount = 0;
+let lastLoadFrame = 0, photoPlay = true, photoT0 = now(), viewGuide = null, lastVidT = -1, frameCount = 0;
 const hasAnim = () => stack.some(isAnimated);
 function previewDims(it) {
   const [W, H] = outSize(it, G.fmt, G.size), st = $("stage"), dpr = Math.min(2, devicePixelRatio || 1), screenLong = Math.max(st.clientWidth, st.clientHeight) * dpr;
@@ -136,6 +136,8 @@ function uploadSource(it) {
   if (it.kind === "img") { if (srcKey !== it.id || !srcTex) { srcTex = E.sourceTex(srcTex, it.w, it.h); E.upload(srcTex, it.bitmap); srcKey = it.id; } return; }
   const v = it.kind === "cam" ? cam.video : video;
   if (!v.videoWidth) return;
+  // la cámara puede cambiar de tamaño u orientación después de arrancar (al girar el teléfono): el encuadre usa las medidas reales
+  if (it.kind === "cam" && (it.w !== v.videoWidth || it.h !== v.videoHeight)) { it.w = v.videoWidth; it.h = v.videoHeight; R.reset(); $("sub").textContent = "Cámara en vivo · " + it.w + "×" + it.h; }
   srcTex = E.sourceTex(srcTex, v.videoWidth, v.videoHeight); E.upload(srcTex, v); srcKey = it.id + ":" + v.currentTime;
 }
 function frameInfo(it) {
@@ -156,6 +158,7 @@ async function loop() {
     syncPos();
   } else if (it.kind === "cam" || (hasAnim() && photoPlay)) need = true;
   if (!need) return;
+  if (ML.loadingNow() && now() - lastLoadFrame < 500) return; lastLoadFrame = now(); // mientras un modelo se prepara en la GPU, la vista previa baja a ~2 cuadros por segundo
   dirty = false; rendering = true;
   const t0 = now();
   try {
@@ -244,8 +247,8 @@ ML.events.on("status", (key, s) => {
   let el = mlSpans[key]; if (!el) { el = document.createElement("span"); $("mlstat").appendChild(el); mlSpans[key] = el; }
   const ep = s.ep === "webgpu" ? "GPU" : "CPU", lab = s.label[0].toUpperCase() + s.label.slice(1);
   el.className = s.state === "error" ? "err" : ""; el.hidden = false; clearTimeout(el.t);
-  el.textContent = s.state === "downloading" ? lab + " · bajando " + Math.round((s.progress || 0) * 100) + "%" : s.state === "preparing" ? lab + " · preparando en " + ep + "…" + (s.note ? " (" + s.note + ")" : " (la primera vez tarda)")
-    : s.state === "ready" ? lab + " · lista · " + Math.round(s.ms) + " ms · " + ep : s.state === "error" ? lab + " · error: " + s.err : lab;
+  el.textContent = s.state === "downloading" ? lab + " · bajando " + Math.round((s.progress || 0) * 100) + "%" : s.state === "preparing" ? lab + " · preparando en " + ep + "…" + (s.secs ? " " + s.secs + " s" : "") + (s.note ? " (" + s.note + ")" : " (la primera vez tarda)")
+    : s.state === "ready" ? lab + " · lista · " + Math.round(s.ms) + " ms · " + ep : s.state === "error" ? lab + " · error: " + s.err : lab + (s.note ? " · " + s.note : "");
   if (s.state === "ready") el.t = setTimeout(() => el.hidden = true, 3500);
   if (s.state === "ready" || s.state === "error") { dirty = true; if (selId) refreshEditorStatus(); }
 });
