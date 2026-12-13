@@ -323,6 +323,55 @@ vec4 fx(vec2 p, vec2 fc){
     float a=uT*u_speed*1.5+0.9; float h=max(dot(n,normalize(vec3(cos(a),sin(a),0.8))),0.0); q=mix(c,c*(0.15+1.25*h)+pow(h,16.0)*0.4,u_amt); }
   else { float ph=u_speed>0.0?1.0-fract(uT*u_speed*0.35):u_focus, b=exp(-pow((d-ph)/max(u_range*0.12,0.004),2.0)); q=c*(1.0-0.7*u_amt)+cmap(d)*(b*1.6+0.1*u_amt); }
   return vec4(clamp(q,0.0,1.0),1.0); }`,
+// Luz extrema: usa la profundidad (volumen, planos) y la segmentación (qué es sujeto) para looks muy gráficos.
+// 0 cuartos de color (planos de luz saturada que se mezclan en los bordes; las personas quedan en silueta)
+// 1 riso (sujeto con degradé de varios colores y punteado, sobre un fondo plano)
+// 2 inflado brillante (volumen tipo cromo/globo con brillo especular, fondo plano con halo)
+lightfx: `uniform sampler2D uGuide, uSeg; uniform float uHasD, uHasS;
+uniform float u_style,u_amt,u_hue,u_spread,u_planes,u_relief,u_shine,u_thr,u_grain,u_speed,u_sil,u_glow; uniform vec3 u_bg;
+float dep(vec2 p){ return uHasD>0.5 ? luma(texture(uGuide,p).rgb) : luma(texture(uIn,p).rgb); }
+float sdep(vec2 p,float r){ vec2 e=r/uRes; float a=dep(p)*0.2; for(int i=0;i<8;i++){ float g=float(i)*0.785398; a+=dep(p+vec2(cos(g),sin(g))*e)*0.1; } return a; }
+vec3 nrm(vec2 p,float r,float k){ vec2 e=vec2(max(r*0.6,1.5))/uRes;
+  float dx=sdep(p+vec2(e.x,0.0),r)-sdep(p-vec2(e.x,0.0),r), dy=sdep(p+vec2(0.0,e.y),r)-sdep(p-vec2(0.0,e.y),r);
+  return normalize(vec3(-dx*k,-dy*k,1.0)); }
+float subj(vec2 p){ return uHasS>0.5 ? luma(texture(uSeg,p).rgb) : (u_thr<=0.001 ? 1.0 : smoothstep(u_thr-0.05,u_thr+0.05,dep(p))); }
+float ssubj(vec2 p,float r){ vec2 e=r/uRes; float a=0.0; for(int i=0;i<12;i++){ float g=float(i)*0.5236; a+=subj(p+vec2(cos(g),sin(g))*e)+subj(p+vec2(cos(g+0.26),sin(g+0.26))*e*0.5); } return a/24.0; }
+vec3 hue3(float h,float s,float v){ return hsv2rgb(vec3(fract(h),s,v)); }
+vec4 fx(vec2 p, vec2 fc){
+  vec3 c=tex(p), q=c; int st=int(u_style+0.5); float h0=u_hue/360.0+uT*u_speed*0.1, l=luma(c);
+  vec3 L1=normalize(vec3(-0.45,-0.55,0.7));
+  if(st==0){
+    float d=sdep(p,3.0*uU); vec3 n=nrm(p,6.0*uU,30.0*u_relief+6.0);
+    float pl=d*u_planes, fi=floor(pl), fr=smoothstep(0.3,0.7,fract(pl)), hn=dot(n.xy,vec2(0.8,0.35))*u_spread*0.6;
+    vec3 a=hue3(h0+fi*u_spread*0.37+hn,0.9,1.0), b=hue3(h0+(fi+1.0)*u_spread*0.37+hn,0.9,1.0), col=mix(a,b,fr);
+    q=col*(0.45+0.75*pow(l,0.6));
+    q=screen(q,hue3(h0+0.5+hn*2.0,0.75,0.8)*(1.0-n.z)*1.5);      // luz de otro color que entra por las paredes inclinadas
+    q*=0.75+0.35*d;
+    if(uHasS>0.5&&u_sil>0.5){ float s=subj(p); q=mix(q,q*0.05+vec3(0.02),s); }
+  } else if(st==1){
+    float s=subj(p); vec3 n=nrm(p,4.0*uU,25.0*u_relief+5.0); float sh=0.5+0.5*dot(n,L1);
+    float t=clamp(l*0.55+sh*0.6-0.12,0.0,1.0);
+    // degradé de tintas: violeta en las sombras, rojo y naranja en los medios, rosa y verde en las luces (girado por Tono)
+    float hh=h0+0.70+t*0.38*(0.5+u_spread)+n.x*0.35*u_spread;   // violeta → magenta → rojo → naranja; de costado, hacia el verde
+    vec3 g=hue3(hh,0.88-0.25*t*t,0.42+0.58*t);
+    float px=max(1.0,uU*1.6), gr=vnoise(fc/px*0.9+floor(uT*8.0*min(u_speed*4.0,1.0))*17.0)*0.5+h12(floor(fc/px))*0.5;
+    vec3 dots=mix(g*0.8,min(g*1.1,1.0),step(gr,t));                  // punteado: más tinta donde es más oscuro
+    vec3 sc=mix(g,dots,u_grain);
+    float off=1.5*uU; float s2=subj(p+vec2(off,-off)/uRes);              // segunda tinta corrida (registro de riso)
+    vec3 bg=mix(u_bg,u_bg*0.85,step(h12(floor(fc/px)+3.1),0.12*u_grain));
+    q=mix(bg,sc,s); q=mix(q,q*hue3(h0+0.95,0.5,1.0),clamp(s2-s,0.0,1.0)*0.8);
+  } else {
+    float s=subj(p), r=10.0*uU*(0.4+u_relief); vec3 n=nrm(p,r,50.0*u_relief+8.0);
+    vec3 hv=rgb2hsv(c), base=hue3(hv.x+h0*0.0+u_hue/360.0*step(0.001,u_hue),clamp(hv.y*1.5+0.35*u_spread,0.0,1.0),0.95);
+    float dif=max(dot(n,L1),0.0); vec3 H=normalize(L1+vec3(0.0,0.0,1.0)); float sp=pow(max(dot(n,H),0.0),12.0+80.0*(1.0-u_shine))*u_shine*1.8;
+    float rim=pow(1.0-n.z,1.3);
+    vec3 obj=base*(0.08+1.0*dif); obj=mix(obj,obj*0.08,rim*0.7)+vec3(sp)+hue3(h0+0.85,0.6,1.0)*rim*0.25;
+    float halo=ssubj(p,45.0*uU*(0.5+u_glow));
+    vec3 bg=mix(u_bg,hue3(h0+0.6,0.85,1.0),smoothstep(0.02,0.6,halo)*u_glow);
+    q=mix(bg,obj,s);
+  }
+  q+=(h12(fc+fract(uT*7.0)*vec2(97.0,13.0))-0.5)*u_grain*0.14;
+  return vec4(clamp(mix(c,q,u_amt),0.0,1.0),1.0); }`,
 };
 // pasadas internas de "Solo lo que se mueve" y "Estelas" (sin mezcla ni máscara)
 const TIME_INT = {

@@ -11,7 +11,7 @@ import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./obje
 import { fmtDate, fmtGps } from "./cpu.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "2.1.1";
+export const VERSION = "2.2.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -166,7 +166,7 @@ async function loop() {
     if (!srcTex) { dirty = true; return; }
     const [W, H] = previewDims(it), fi = frameInfo(it), v = it.kind === "cam" ? camView(it) : viewAt(it, fi.srcT, G.fmt, G.fps);
     const tex = await R.render({ srcTex, srcW: srcTex.w, srcH: srcTex.h, view: v, mirror: it.kind === "cam" && cam.facing === "user", W, H, stack, t: fi.t, tSrc: fi.tSrc, frame: fi.frame, fps: G.fps,
-      animating: fi.animating, sync: false, isVideo: it.kind === "vid", live: it.kind === "cam", still: it.kind === "img", srcKey: it.id, frameKey: it.id + ":" + fi.frame + ":" + (it.kind === "img" ? 0 : srcKey),
+      animating: fi.animating, sync: false, isVideo: it.kind === "vid", live: it.kind === "cam", still: it.kind === "img", srcKey: it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: fi.srcT, frameKey: it.id + ":" + fi.frame + ":" + (it.kind === "img" ? 0 : srcKey),
       meta: it.meta, viewGuide, bypass: showOrig, pickDets: pickFn(it, fi.srcT), post: it.kind === "vid" ? (x, w, h) => drawMarker(x, w, h, it, v, fi.srcT, G.fps, markerColor()) : null });
     E.present(tex);
     if (cam.rec) cam.recDraw();
@@ -189,6 +189,7 @@ function updateStat() {
   const it = item(); if (!it) { $("stat").textContent = ""; return; }
   const [W, H] = previewDims(it); $("stat").innerHTML = W + "×" + H + " · " + Math.round(emaMs) + " ms" + (self.crossOriginIsolated ? "" : "");
   if (activeTab === "layers" && !selId) refreshLayerTimes();
+  if (activeTab === "layers" && selId) refreshEditorStatus(); // cuántos mapas de IA hay guardados
 }
 const markerColor = () => { const h = stack.find(l => l.type === "hud" && l.on); return h ? h.p.col : "amber"; };
 function changed(rebuild) { persist(); dirty = true; looksDirty = true; if (rebuild) { buildLayers(); } syncUI(); }
@@ -325,10 +326,11 @@ function buildLayers() {
     const r = document.createElement("div"); r.className = "lrow" + (L.on ? "" : " off") + (L.out === "guide" ? " guide" : "") + (L.id === selId ? " sel" : ""); r.dataset.id = L.id;
     r.innerHTML = `<span class="handle" aria-label="Arrastrar para reordenar">≡</span><button class="eye" aria-label="Mostrar u ocultar">${L.on ? "●" : "○"}</button>
       <button class="lmain"><b></b><small>${layerSummary(L)}</small></button><span class="ms"></span>
-      <button class="mv up" aria-label="Subir">▲</button><button class="mv dn" aria-label="Bajar">▼</button>`;
+      <button class="mv dup" aria-label="Duplicar" title="Duplicar">⧉</button><button class="mv up" aria-label="Subir">▲</button><button class="mv dn" aria-label="Bajar">▼</button>`;
     r.querySelector("b").textContent = layerName(L);
     r.querySelector(".eye").addEventListener("click", () => { L.on = !L.on; commit(); changed(true); });
     r.querySelector(".lmain").addEventListener("click", () => openEditor(L.id));
+    r.querySelector(".dup").addEventListener("click", () => dupLayer(L, false));
     r.querySelector(".up").addEventListener("click", () => moveLayer(i, i - 1));
     r.querySelector(".dn").addEventListener("click", () => moveLayer(i, i + 1));
     dragHandle(r.querySelector(".handle"), r, i);
@@ -340,9 +342,11 @@ function refreshLayerTimes() {
   for (const r of $("layerList").querySelectorAll(".lrow")) { const ms = R.times[r.dataset.id], el = r.querySelector(".ms");
     if (el) { el.textContent = ms != null && ms >= 1 ? Math.round(ms) + " ms" : ""; el.classList.toggle("slow", ms > 30); } }
 }
+// copia la capa (con sus parámetros, animaciones, mezcla y máscara) justo debajo; la copia arranca con el mismo efecto
+function dupLayer(L, open = true) { const c = cloneLayer(L); stack.splice(idx(L.id) + 1, 0, c); commit(); changed(true); if (open) openEditor(c.id); toast("Capa duplicada: " + layerName(c), 1400); }
 function moveLayer(a, b) { if (b < 0 || b >= stack.length || a === b) return; const [L] = stack.splice(a, 1); stack.splice(b, 0, L); fixGuideRefs(); commit(); changed(true); }
 // si una capa queda arriba de la guía que usaba, la referencia ya no vale
-function fixGuideRefs() { stack.forEach((L, i) => { const ok = new Set(guidesBefore(i).map(g => g.id)); if (L.p.g && !ok.has(L.p.g)) L.p.g = ""; if (L.mask && L.mask.src !== "none" && L.mask.src !== "luma" && !ok.has(L.mask.src)) L.mask.src = "none"; }); }
+function fixGuideRefs() { stack.forEach((L, i) => { const ok = new Set(guidesBefore(i).map(g => g.id)); if (L.p.g && !ok.has(L.p.g)) L.p.g = ""; if (L.p.g2 && !ok.has(L.p.g2)) L.p.g2 = ""; if (L.mask && L.mask.src !== "none" && L.mask.src !== "luma" && !ok.has(L.mask.src)) L.mask.src = "none"; }); }
 function dragHandle(h, row, i) {
   h.addEventListener("pointerdown", e => {
     e.preventDefault(); h.setPointerCapture(e.pointerId); row.classList.add("dragging"); let to = i;
@@ -396,7 +400,12 @@ function openEditor(id) {
   const desc = document.createElement("p"); desc.className = "note"; desc.textContent = d.desc + (d.video ? " Se ve en la vista previa renderizada y al exportar." : ""); ed.appendChild(desc);
   if (L.type === "clones" && item() && item().kind === "vid") { const b = document.createElement("button"); b.className = "act pri"; b.textContent = "Elegir objetos en el video"; b.style.alignSelf = "flex-start";
     b.addEventListener("click", () => ED.openEdit("objs")); ed.appendChild(b); }
-  if (d.kind === "ml" || L.type === "g_depth" || L.type === "g_seg") { const st = document.createElement("p"); st.className = "note warn"; st.id = "edStatus"; ed.appendChild(st); }
+  if (d.kind === "ml" || L.type === "g_depth" || L.type === "g_seg") { const st = document.createElement("p"); st.className = "note warn"; st.id = "edStatus"; ed.appendChild(st);
+    // mapas guardados: cuántos hay y cómo forzar que se calculen de nuevo
+    const cr = document.createElement("div"); cr.className = "acts"; const cn = document.createElement("span"); cn.className = "note"; cn.id = "edMaps";
+    const rb = document.createElement("button"); rb.className = "act ghost"; rb.textContent = "Recalcular mapas";
+    rb.addEventListener("click", () => { R.clearMaps(L.type === "g_depth" ? "d" : "s"); R.reset(); dirty = true; refreshEditorStatus(); toast("Se vuelven a calcular", 1200); });
+    cr.append(rb, cn); ed.appendChild(cr); }
   const rows = []; // filas con condición "when"
   for (const pd of d.params) {
     if (pd.t === "h") { const s = document.createElement("div"); s.className = "sec"; s.textContent = pd.l; ed.appendChild(s); continue; }
@@ -483,11 +492,11 @@ function openEditor(id) {
   ed.appendChild(ch4);
   if (outGuide) { const vg = document.createElement("button"); vg.className = "sw"; vg.setAttribute("role", "switch"); vg.setAttribute("aria-checked", String(viewGuide === L.id)); vg.innerHTML = "<span>Ver la guía en la vista previa</span><i></i>";
     vg.addEventListener("click", () => { viewGuide = viewGuide === L.id ? null : L.id; vg.setAttribute("aria-checked", String(viewGuide === L.id)); dirty = true; }); ed.appendChild(vg);
-    const users = stack.filter(x => x.p.g === L.id || (x.mask && x.mask.src === L.id)).map(layerName);
+    const users = stack.filter(x => x.p.g === L.id || x.p.g2 === L.id || (x.mask && x.mask.src === L.id)).map(layerName);
     const un = document.createElement("p"); un.className = "note"; un.textContent = users.length ? "La usan: " + users.join(", ") + "." : "Ninguna capa la usa todavía: elegila como guía o máscara en una capa de abajo."; ed.appendChild(un); }
   // acciones
   const acts = document.createElement("div"); acts.className = "acts"; acts.style.marginTop = "8px";
-  const dup = document.createElement("button"); dup.className = "act ghost"; dup.textContent = "Duplicar"; dup.addEventListener("click", () => { const c = cloneLayer(L); stack.splice(idx(L.id) + 1, 0, c); commit(); changed(true); openEditor(c.id); toast("Capa duplicada", 1200); });
+  const dup = document.createElement("button"); dup.className = "act ghost"; dup.textContent = "Duplicar"; dup.addEventListener("click", () => dupLayer(L));
   const rm = document.createElement("button"); rm.className = "act danger"; rm.textContent = "Eliminar"; rm.addEventListener("click", () => { stack.splice(idx(L.id), 1); fixGuideRefs(); if (viewGuide === L.id) viewGuide = null; commit(); closeEditor(); changed(true); });
   const up = document.createElement("button"); up.className = "act ghost"; up.textContent = "▲ Subir"; up.addEventListener("click", () => { moveLayer(idx(L.id), idx(L.id) - 1); openEditor(L.id); });
   const dn = document.createElement("button"); dn.className = "act ghost"; dn.textContent = "▼ Bajar"; dn.addEventListener("click", () => { moveLayer(idx(L.id), idx(L.id) + 1); openEditor(L.id); });
@@ -501,6 +510,7 @@ function refreshEditorStatus() {
   const key = L.type === "g_depth" ? (L.p.model === "fast" ? "depthFast" : "depth") : "seg", m = ML.model(key);
   el.textContent = m.state === "ready" ? "Modelo listo en " + (m.ep === "webgpu" ? "GPU" : "CPU") + " · " + Math.round(m.ms) + " ms por cuadro." : m.state === "error" ? "Error del modelo: " + m.err :
     m.state === "idle" ? "El modelo (" + ML.MODELS[key].mb + " MB) se baja la primera vez que se usa." : "Preparando el modelo…";
+  const mc = $("edMaps"); if (mc) { const n = R.mapCount(L.type === "g_depth" ? "d" : "s"); mc.textContent = L.p.cache === false ? "Sin guardar: se calcula cada vez." : n ? n + (n === 1 ? " mapa guardado" : " mapas guardados") : "Todavía no hay mapas guardados."; }
 }
 
 // ---------- encuadre ----------
@@ -648,7 +658,7 @@ const toBlob = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
 async function renderPhoto(it, name) {
   const [W, H] = outSize(it, G.fmt, G.size); R.reset();
   const st = E.sourceTex(null, it.w, it.h); E.upload(st, it.bitmap);
-  const tex = await R.render({ srcTex: st, srcW: it.w, srcH: it.h, view: viewAt(it, 0, G.fmt, G.fps), W, H, stack, t: 0, frame: 0, fps: G.fps, animating: false, sync: true, still: true, srcKey: "exp:" + it.id, frameKey: "exp", meta: it.meta });
+  const tex = await R.render({ srcTex: st, srcW: it.w, srcH: it.h, view: viewAt(it, 0, G.fmt, G.fps), W, H, stack, t: 0, frame: 0, fps: G.fps, animating: false, sync: true, still: true, srcKey: "exp:" + it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: 0, frameKey: "exp", meta: it.meta });
   E.present(tex); const blob = await toBlob(E.canvas, "image/jpeg", 0.95); E.destroy(st); R.reset(); srcKey = null;
   return new File([blob], name || "turing-" + baseName(it) + "-" + stamp() + ".jpg", { type: "image/jpeg" });
 }
@@ -674,7 +684,7 @@ async function renderVideo(it, kind) {
   const step = async (groupTimes) => {
     const srcT = groupTimes[0], v = viewAt(it, srcT, G.fmt, G.fps), dense = kind === "draft" ? 2 : 1;
     const tex = await R.render({ srcTex: isPhoto ? photoTex : texs[0], srcW: isPhoto ? it.w : dw, srcH: isPhoto ? it.h : dh, view: isPhoto ? v : scaleV(v), W, H, stack, t: i / fps, tSrc: srcT - a0, frame: i, fps,
-      animating: true, sync: true, mlEvery: dense, isVideo: !isPhoto, still: false, srcKey: "exp", frameKey: "exp:" + i, meta: it.meta,
+      animating: true, sync: true, mlEvery: dense, isVideo: !isPhoto, still: false, srcKey: "exp", mapSrc: it.id, mapT: isPhoto ? 0 : srcT, frameKey: "exp:" + i, meta: it.meta,
       subframes: groupTimes.slice(1).map((tt, q) => ({ tex: texs[q + 1], view: scaleV(viewAt(it, tt, G.fmt, G.fps)) })),
       pickDets: isPhoto ? null : pickFn(it, srcT), post: isPhoto ? null : (x, w, h) => drawMarker(x, w, h, it, v, srcT, G.fps, markerColor()) });
     E.present(tex); await writer.add(i); if (i % 3 === 0) mirrorProg();
