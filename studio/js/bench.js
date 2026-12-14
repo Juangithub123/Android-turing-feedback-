@@ -111,10 +111,10 @@ export async function runBench({ E, ML, getMB, hasWebCodecs, VERSION }, onp = ()
       res.video = { codec, encFps: n / encMs * 1000, hw: hw === "prefer-software" ? "software" : "auto", note: hung };
       await step(0.9, "Decodificando video de prueba");
       const inp = new MB.Input({ source: new MB.BufferSource(out.target.buffer), formats: MB.ALL_FORMATS }), vt = await inp.getPrimaryVideoTrack();
-      const sink = new MB.CanvasSink(vt, { width: 540, height: 676, fit: "fill", poolSize: 2 }); let m = 0; t0 = now();
+      const sink = new MB.CanvasSink(vt, { width: 540, height: 676, fit: "fill", poolSize: 2 }); let m = 0; const t1 = now();
       let tm; const dec = (async () => { for await (const fr of sink.canvases()) { if (fr) m++; } })();
       await Promise.race([dec, new Promise((_, rej) => tm = setTimeout(() => rej(new Error("el decodificador de video dejó de responder")), 60000))]).finally(() => clearTimeout(tm));
-      res.video.decFps = m / (now() - t0) * 1000;
+      res.video.decFps = m / (now() - t1) * 1000;
     } catch (e) { res.video.err = e.message; }
   } else res.video = { err: "sin WebCodecs: se exporta grabando en tiempo real" };
   onp(1, "Listo");
