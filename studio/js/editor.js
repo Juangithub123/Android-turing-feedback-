@@ -279,6 +279,14 @@ function edCut(dir){
 }
 $("edCutF").addEventListener("click",()=>edCut(1)); $("edCutB").addEventListener("click",()=>edCut(-1));
 $("edZoom").addEventListener("click",()=>{ ed.zoom=ed.zoom>=4?1:ed.zoom*2; if(isCut()){ const it=ctx.item(), p=(cutOf(it).keys.get(ed.k)||[]).slice(-1)[0]; ed.focus=p?{x:p.x,y:p.y}:null; } dirty=true; edSync(); });
+// rueda del mouse: zoom del editor (en el recorte, alrededor del cursor)
+$("stage").addEventListener("wheel",e=>{
+  if(!editMode||editMode==="objs"||ed.run||ed.drag) return; e.preventDefault(); const it=ctx.item(); if(!it) return;
+  const z=e.deltaY<0?Math.min(8,ed.zoom*2):Math.max(1,ed.zoom/2); if(z===ed.zoom) return;
+  if(isCut()){ const V=edView(it), o=edXY(e), fx=o.x/edv.width, fy=o.y/edv.height, px=V.cx-V.sw/2+fx*V.sw, py=V.cy-V.sh/2+fy*V.sh, sw=it.w/z, sh=it.h/z;
+    ed.focus=z===1?null:{x:px-(fx-0.5)*sw,y:py-(fy-0.5)*sh}; }
+  ed.zoom=z; dirty=true; edSync();
+},{passive:false});
 $("edDrop").addEventListener("click",()=>{ const o=objsOf(ctx.item()); if(ed.run||ed.active==null) return; edUndoPush(); o.subs=o.subs.filter(s=>s.id!==ed.active); o.rev++; ed.active=null; dirty=true; ctx.syncUI(); });
 $("edScan").addEventListener("click",async()=>{
   const it=ctx.item(); if(ed.run) return; env.video.pause(); while(ed.det||ed.seeking) await new Promise(r=>setTimeout(r,30));

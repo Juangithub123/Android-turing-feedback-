@@ -3,6 +3,7 @@
 import { Renderer } from "./render.js";
 import { lookStack, newLayer } from "./catalog.js";
 import { pixelSort } from "./cpu.js";
+import { encGuard, encHw } from "./media.js";
 import { fetchCached, median, sleep, even } from "./util.js";
 
 const now = () => performance.now();
@@ -94,18 +95,25 @@ export async function runBench({ E, ML, getMB, hasWebCodecs, VERSION }, onp = ()
       await step(0.82, "Codificando video de prueba");
       const MB = await getMB(), W = 1080, H = 1350, fps = 30, n = 45;
       const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
-      const codec = await MB.getFirstEncodableVideoCodec(["avc", "hevc", "vp9", "av1"], { width: W, height: H, frameRate: fps });
+      const codec = await encGuard(MB.getFirstEncodableVideoCodec(["avc", "hevc", "vp9", "av1"], { width: W, height: H, frameRate: fps }), 20000);
       if (!codec) throw new Error("sin códec para 1080×1350");
-      const out = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: "in-memory" }), target: new MB.BufferTarget() });
-      const vs = new MB.CanvasSource(c, { codec, bitrate: new MB.Quality("high"), keyFrameInterval: 2 }); out.addVideoTrack(vs, { frameRate: fps }); await out.start();
-      let t0 = now();
-      for (let i = 0; i < n; i++) { x.drawImage(img, -i * 4, 0); x.fillStyle = "#000"; x.fillText(String(i), 20, 40); await vs.add(i / fps, 1 / fps); }
-      await out.finalize(); const encMs = now() - t0;
-      res.video = { codec, encFps: n / encMs * 1000 };
+      let out = null, encMs = 0, hw = encHw(), hung = "";
+      for (let tries = 0; tries < 2; tries++) {
+        hw = encHw(); out = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: "in-memory" }), target: new MB.BufferTarget() });
+        const o = out, vs = new MB.CanvasSource(c, { codec, bitrate: new MB.Quality("high"), keyFrameInterval: 2, hardwareAcceleration: hw }); o.addVideoTrack(vs, { frameRate: fps }); await o.start();
+        const kill = () => o.cancel().catch(() => { });
+        try {
+          const t0 = now();
+          for (let i = 0; i < n; i++) { x.drawImage(img, -i * 4, 0); x.fillStyle = "#000"; x.fillText(String(i), 20, 40); await encGuard(vs.add(i / fps, 1 / fps), i ? 15000 : 30000, kill); onp(0.82 + 0.08 * i / n, "Codificando video de prueba · " + (i + 1) + " de " + n); }
+          await encGuard(o.finalize(), 45000, kill); encMs = now() - t0; break;
+        } catch (e) { if (!e.encHang || e.soft) throw e; hung = "el codificador por hardware se colgó; se usa el de software"; await step(0.82, "Codificando video de prueba (software)"); }
+      }
+      res.video = { codec, encFps: n / encMs * 1000, hw: hw === "prefer-software" ? "software" : "auto", note: hung };
       await step(0.9, "Decodificando video de prueba");
       const inp = new MB.Input({ source: new MB.BufferSource(out.target.buffer), formats: MB.ALL_FORMATS }), vt = await inp.getPrimaryVideoTrack();
       const sink = new MB.CanvasSink(vt, { width: 540, height: 676, fit: "fill", poolSize: 2 }); let m = 0; t0 = now();
-      for await (const fr of sink.canvases()) { if (fr) m++; }
+      let tm; const dec = (async () => { for await (const fr of sink.canvases()) { if (fr) m++; } })();
+      await Promise.race([dec, new Promise((_, rej) => tm = setTimeout(() => rej(new Error("el decodificador de video dejó de responder")), 60000))]).finally(() => clearTimeout(tm));
       res.video.decFps = m / (now() - t0) * 1000;
     } catch (e) { res.video.err = e.message; }
   } else res.video = { err: "sin WebCodecs: se exporta grabando en tiempo real" };
@@ -131,7 +139,7 @@ export function benchText(r) {
     if (v.err) { L.push("  " + lab[k] + ": " + v.err); continue; }
     for (const [ep, x] of Object.entries(v)) L.push("  " + lab[k] + " " + (ep === "webgpu" ? "GPU" : "CPU") + ": " + (x.err ? "error: " + x.err : f0(x.create) + " / " + f0(x.first) + " / " + f0(x.ms) + " (" + x.size + ")"));
   }
-  L.push(""); L.push("Video: " + (r.video.err ? r.video.err : "códec " + r.video.codec + " · codifica " + r.video.encFps.toFixed(1) + " cuadros/s a 1080×1350" + (r.video.decFps ? " · decodifica " + r.video.decFps.toFixed(1) + " cuadros/s" : "")));
+  L.push(""); L.push("Video: " + (r.video.err ? r.video.err : "códec " + r.video.codec + " · codifica " + r.video.encFps.toFixed(1) + " cuadros/s a 1080×1350" + (r.video.hw === "software" ? " (por software)" : "") + (r.video.note ? " · " + r.video.note : "") + (r.video.decFps ? " · decodifica " + r.video.decFps.toFixed(1) + " cuadros/s" : "")));
   const rec = recommend(r); L.push(""); L.push("Recomendación: " + rec.text);
   return L.join("\n");
 }

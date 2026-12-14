@@ -234,6 +234,13 @@ Capas `slitscan`, `tdisp` (tiempo por guía), `onlymove` (solo lo que se mueve),
 - **Un look:** una función más en `LOOKS`.
 - **Compatibilidad:** `normalizeLayer` completa parámetros nuevos al leer pilas guardadas; si cambia el significado de un valor, migrarlo ahí.
 
+### Escritorio (Chrome y Firefox en una computadora)
+- Con mouse (`(hover: hover) and (pointer: fine)`) el cuerpo lleva la clase `desk`: los textos cambian "tocá" por "hacé clic en" y "teléfono" por "computadora" (un `MutationObserver` al final de `app.js`), y aparecen estados de hover y la ayuda de atajos en la pantalla inicial.
+- Atajos: espacio reproduce; ←/→ avanzan un cuadro (Shift: 1 s); O mantenida muestra el original; Ctrl+Z / Ctrl+Shift+Z (o Ctrl+Y) deshacen y rehacen; Ctrl+D duplica la capa abierta; Ctrl+O abre archivos; Esc cierra el editor de capa, el editor de punto/recorte o el resultado. En los editores: ←/→ cuadro, Shift+←/→ keyframe, espacio reproduce o detiene, +/− eligen Sumar/Restar en el recorte, la rueda hace zoom (en el recorte, alrededor del cursor).
+- Se pueden soltar fotos y videos sobre la ventana (un `.json` se importa como looks) y pegar imágenes con Ctrl+V.
+- Con 1500 px o más el panel mide 480 px; con 2200 px, 540 px.
+- Codificador de video colgado: algunos codificadores por hardware viejos (Intel HD 4000 en Windows) aceptan la configuración y nunca devuelven cuadros. `encGuard` (en `media.js`) le pone un límite a cada `add` (30 s el primero, 15 s los demás) y a `finalize` (45 s); si se pasa, guarda `prefer-software` en `localStorage` (`turing-studio-enc-v1`) y la exportación y la medición reintentan con el codificador por software. Ajustes muestra cuál se usa.
+
 ### Otros detalles
 
 - **Compartir desde la galería:** abre la v2 (`./?shared=N`), que los lee con `takeShared`.

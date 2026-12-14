@@ -4,7 +4,7 @@ import { DEFS, CATS, BLENDS, LOOKS, lookStack, newLayer, cloneLayer, layerName, 
 import { Engine } from "./engine.js";
 import { Renderer, isAnimated } from "./render.js";
 import * as ML from "./ml.js";
-import { readMeta, probeVideo, readFrames, VideoWriter, hasWebCodecs, seekEl, getMB } from "./media.js";
+import { readMeta, probeVideo, readFrames, VideoWriter, hasWebCodecs, seekEl, getMB, encHw } from "./media.js";
 import { env as menv, FORMATS, cropRect, outSize, viewAt, toSrc, motionOf, analyze, analysisNeeded, analysisReady, drawMarker, hasTrack, trackCover, trackGrid, lockInfo } from "./motion.js";
 import * as ED from "./editor.js";
 import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./objects.js";
@@ -12,7 +12,7 @@ import { cutMaskAt } from "./cutout.js";
 import { fmtDate, fmtGps } from "./cpu.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "2.3.0";
+export const VERSION = "2.4.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -720,7 +720,9 @@ async function runExport(list, kind = "final", photoAsVideo = false) {
       if (list.length > 1) $("progTitle").textContent = "Exportando " + (q + 1) + " de " + list.length;
       await openItem(it);
       if (it.kind === "img" && !photoAsVideo) { files.push(await renderPhoto(it)); mirrorProg(); setProg((q + 1) / list.length); }
-      else { const r = await renderVideo(it, kind); if (!r) break; files.push(r.file);
+      else { let r; try { r = await renderVideo(it, kind); }
+        catch (e) { if (!e.encHang || e.soft || cancelReq) throw e; toast("El codificador de video por hardware se colgó: reintento con el de la CPU (queda guardado para la próxima).", 6000); r = await renderVideo(it, kind); }
+        if (!r) break; files.push(r.file);
         note += (r.warn ? " " + r.warn : "") + (!r.audio && kind === "final" && it.kind === "vid" && motionOf(it).speed === 1 && !r.warn ? " Sin audio (el original no tiene, o no se pudo copiar)." : "") +
           " " + r.frames + " cuadros en " + fmtTime(r.secs * 1000) + "."; }
     }
@@ -766,7 +768,7 @@ async function deviceInfo() {
   const gpu = await ML.gpuAvailable(), rows = [
     ["WebGPU (IA en GPU)", gpu ? "sí" : "no"], ["WebCodecs (exportar rápido)", hasWebCodecs() ? "sí" : "no (se graba en tiempo real)"],
     ["Núcleos para la IA en CPU", ML.threads() + (self.crossOriginIsolated ? "" : " (falta aislamiento: recargá la página)")],
-    ["GPU", E.renderer || "—"], ["Textura máxima", E.maxTex + " px"], ["Memoria", navigator.deviceMemory ? "~" + navigator.deviceMemory + " GB" : "—"]];
+    ["GPU", E.renderer || "—"], ["Textura máxima", E.maxTex + " px"], ["Memoria", navigator.deviceMemory ? "~" + navigator.deviceMemory + " GB" : "—"], ["Codificador de video", encHw() === "prefer-software" ? "software (el de hardware se colgó)" : "automático"]];
   $("devInfo").innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${String(v).replace(/</g, "&lt;")}</span>`).join("");
 }
 let benchRes = null;
@@ -833,3 +835,77 @@ async function initSW() {
 buildLooks(); buildLayers(); syncUI(); syncHist();
 initSW().then(takeShared);
 if (/[?&]debug\b/.test(location.search)) window.__studio = { get stack() { return stack; }, set stack(s) { stack = s; changed(true); }, items, E, R, ML, G, get cur() { return cur; }, select, runExport, openEditor, openEdit: ED.openEdit, get editMode() { return ED.editMode; }, applyLook: n => applyLook(allLooks().find(l => l.name === n)), get busy() { return busy; } };
+
+// ---------- escritorio: teclado, arrastrar y soltar, pegar y textos para mouse ----------
+const DESK = matchMedia("(hover: hover) and (pointer: fine)").matches;
+if (DESK) document.body.classList.add("desk");
+const typing = el => !!el && (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el.tagName === "INPUT" && !/^(range|checkbox|radio|button)$/.test(el.type)));
+const shown = id => { const b = $(id); return b && !b.hidden && !b.disabled && b.offsetParent !== null ? b : null; };
+const press = id => { const b = shown(id); if (b) b.click(); return !!b; };
+function stepVideo(d) { const it = item(); if (!it || it.kind !== "vid") return false; video.pause(); video.currentTime = clamp(video.currentTime + d, 0, it.dur || 0); dirty = true; syncUI(); return true; }
+function setOrig(on) { if (showOrig === on || (on && !item())) return; showOrig = on; $("badge").hidden = !on; dirty = true; }
+function cutSign(v) { const b = document.querySelector('#edSign [data-v="' + v + '"]'); if (!b || !shown("edCutBox")) return false; b.click(); return true; }
+window.addEventListener("keydown", e => {
+  if (e.defaultPrevented || e.isComposing || typing(e.target)) return;
+  const mod = e.ctrlKey || e.metaKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key, rng = e.target && e.target.type === "range";
+  let ok = false;
+  if (!$("result").hidden) ok = k === "Escape" && press("resClose");
+  else if (document.body.classList.contains("editing")) {
+    if (k === "Escape") ok = press("edDone");
+    else if (mod && k === "z" && !e.shiftKey) ok = press("edUndo");
+    else if (rng || mod || e.altKey) return;
+    else if (k === " ") ok = press("edStop") || press("edPlay");
+    else if (k === "ArrowLeft") ok = e.shiftKey ? press("edKeyP") : press("edPrev");
+    else if (k === "ArrowRight") ok = e.shiftKey ? press("edKeyN") : press("edNext");
+    else if (k === "+" || k === "=") ok = cutSign(1);
+    else if (k === "-") ok = cutSign(0);
+  } else {
+    if (mod && k === "z") ok = press(e.shiftKey ? "redoBtn" : "undoBtn");
+    else if (mod && k === "y") ok = press("redoBtn");
+    else if (mod && k === "o") { $("files").click(); ok = true; }
+    else if (mod && k === "d") { const L = stack.find(l => l.id === selId); if (L) { dupLayer(L); ok = true; } }
+    else if (k === "Escape") { if (selId != null || catalogOpen) { closeEditor(); ok = true; } }
+    else if (rng || mod || e.altKey) return;
+    else if (k === " ") ok = press("playBtn");
+    else if (k === "ArrowLeft" || k === "ArrowRight") ok = stepVideo((k === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 1 / (G.fps || 30)));
+    else if (k === "o") { if (!e.repeat) setOrig(true); ok = true; }
+  }
+  if (ok) { e.preventDefault(); if (k === " " && document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); }
+});
+window.addEventListener("keyup", e => { if (e.key.toLowerCase() === "o") setOrig(false); });
+window.addEventListener("blur", () => setOrig(false));
+
+// soltar archivos sobre la ventana: fotos y videos se abren; un .json de looks se importa
+let dragN = 0;
+const hasFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+const dropOff = () => { dragN = 0; document.body.classList.remove("dropping"); };
+window.addEventListener("dragenter", e => { if (!hasFiles(e)) return; e.preventDefault(); dragN++; document.body.classList.add("dropping"); });
+window.addEventListener("dragover", e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+window.addEventListener("dragleave", e => { if (hasFiles(e) && --dragN <= 0) dropOff(); });
+window.addEventListener("drop", e => {
+  if (!hasFiles(e)) return; e.preventDefault(); dropOff();
+  const fl = [...e.dataTransfer.files]; if (!fl.length) return;
+  if (ED.editMode) { toast("Cerrá el editor para abrir otros archivos."); return; }
+  const js = fl.filter(f => /\.json$/i.test(f.name) || f.type === "application/json");
+  if (js.length) { const dt = new DataTransfer(); dt.items.add(js[0]); $("looksFile").files = dt.files; $("looksFile").dispatchEvent(new Event("change")); }
+  if (js.length < fl.length) addFiles(fl.filter(f => !js.includes(f)));
+});
+// pegar una imagen copiada (Ctrl+V)
+window.addEventListener("paste", e => {
+  if (typing(e.target) || ED.editMode || !e.clipboardData) return;
+  const fl = [...e.clipboardData.files].filter(f => /^(image|video)\//.test(f.type)); if (!fl.length) return;
+  e.preventDefault(); addFiles(fl.map((f, i) => new File([f], "pegado-" + stamp() + (i ? "-" + i : "") + "." + ((f.type.split("/")[1] || "png").replace("jpeg", "jpg")), { type: f.type })));
+});
+
+// textos: en una computadora no se toca la pantalla, se hace clic
+if (DESK) {
+  const L = "a-zA-ZáéíóúñÁÉÍÓÚÑ", w = s => new RegExp("(?<![" + L + "])" + s + "(?![" + L + "])", "g");
+  const RULES = [[/Mantené apretado para ver/g, "Mantené apretado el clic (o la tecla O) para ver"], [w("Tocar un"), "Hacer clic en un"], [w("Al tocar"), "Al hacer clic"],
+    [w("tocando"), "haciendo clic en"], [w("tocalo"), "hacé clic en él"], [w("Tocá"), "Hacé clic en"], [w("tocá"), "hacé clic en"], [w("tocás"), "hacés clic en"],
+    [w("toques"), "clics"], [w("toque"), "clic"],
+    [w("Este teléfono"), "Esta computadora"], [w("este teléfono"), "esta computadora"], [w("El teléfono"), "La computadora"], [w("el teléfono"), "la computadora"], [w("tu teléfono"), "tu computadora"]];
+  const fix = n => { const s = n.nodeValue; if (!s || !/[Tt]oc|toque|apretado|teléfono/.test(s)) return; let t = s; for (const [a, b] of RULES) t = t.replace(a, b); if (t !== s) n.nodeValue = t; };
+  const walk = root => { if (root.nodeType === 3) return fix(root); const it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); for (let n; (n = it.nextNode());) fix(n); };
+  walk(document.body);
+  new MutationObserver(ms => { for (const m of ms) { if (m.type === "characterData") fix(m.target); else m.addedNodes.forEach(walk); } }).observe(document.body, { subtree: true, childList: true, characterData: true });
+}

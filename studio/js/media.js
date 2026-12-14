@@ -109,6 +109,14 @@ export async function* readFrames(item, times, w, h, videoEl) {
 }
 
 // ---------- escritura ----------
+// Algunos codificadores por hardware (p. ej. Intel HD 4000 en Windows) aceptan la configuración y después dejan de
+// devolver cuadros: add() o finalize() quedan esperando para siempre. Cada paso tiene un límite; si se pasa, se recuerda
+// en este navegador que hay que usar el codificador por software y el que llama puede reintentar.
+const ENC_KEY = "turing-studio-enc-v1";
+export function encHw() { try { return localStorage.getItem(ENC_KEY) || "no-preference"; } catch { return "no-preference"; } }
+export function setEncHw(v) { try { if (v === "no-preference") localStorage.removeItem(ENC_KEY); else localStorage.setItem(ENC_KEY, v); } catch { } }
+export class EncodeHang extends Error { constructor(soft) { super(soft ? "el codificador de video dejó de responder" : "el codificador de video por hardware dejó de responder"); this.encHang = true; this.soft = soft; } }
+export function encGuard(p, ms, onHang) { let t; return Promise.race([p, new Promise((_, rej) => t = setTimeout(() => { const soft = encHw() === "prefer-software"; if (!soft) setEncHw("prefer-software"); if (onHang) onHang(); rej(new EncodeHang(soft)); }, ms))]).finally(() => clearTimeout(t)); }
 // Escribe un MP4 desde un lienzo. add(t) captura el lienzo en ese instante. Copia el audio [start,end) del original
 // si se pide (sin recodificar), intercalado con el video.
 export class VideoWriter {
@@ -126,7 +134,8 @@ export class VideoWriter {
     this.codec = codec;
     const fmt = new MB.Mp4OutputFormat({ fastStart: "in-memory" });
     this.out = new MB.Output({ format: fmt, target: new MB.BufferTarget() });
-    this.vsrc = new MB.CanvasSource(this.canvas, { codec, bitrate: new MB.Quality(quality), keyFrameInterval: 2 });
+    this.hw = encHw(); this.nAdd = 0;
+    this.vsrc = new MB.CanvasSource(this.canvas, { codec, bitrate: new MB.Quality(quality), keyFrameInterval: 2, hardwareAcceleration: this.hw });
     this.out.addVideoTrack(this.vsrc, { frameRate: this.fps });
     this.audio = null;
     if (audio && audio.track) {
@@ -152,7 +161,7 @@ export class VideoWriter {
   }
   async add(i) {
     const t = i / this.fps;
-    if (this.kind === "mb") { await this._pumpAudio(t); await this.vsrc.add(t, 1 / this.fps); return; }
+    if (this.kind === "mb") { await this._pumpAudio(t); await encGuard(this.vsrc.add(t, 1 / this.fps), this.nAdd++ ? 15000 : 30000, () => this.out.cancel().catch(() => { })); return; }
     // MediaRecorder: se reanuda un instante por cuadro, así la duración de cada cuadro es la correcta aunque procesar tarde más.
     // Antes hay que esperar a que la GPU termine el cuadro (si no, esa espera queda grabada y el video sale más largo),
     // y se compensa lo que se haya pasado en los cuadros anteriores.
@@ -162,7 +171,7 @@ export class VideoWriter {
     this.recMs = (this.recMs || 0) + performance.now() - t0;
   }
   async finish() {
-    if (this.kind === "mb") { await this._pumpAudio(1e9); await this.out.finalize(); return { blob: new Blob([this.out.target.buffer], { type: "video/mp4" }), codec: this.codec, audio: !!(this.audio && !this.audio.first), ext: "mp4" }; }
+    if (this.kind === "mb") { await this._pumpAudio(1e9); await encGuard(this.out.finalize(), 45000, () => this.out.cancel().catch(() => { })); return { blob: new Blob([this.out.target.buffer], { type: "video/mp4" }), codec: this.codec, audio: !!(this.audio && !this.audio.first), ext: "mp4" }; }
     const done = new Promise(r => this.rec.onstop = r); this.rec.stop(); await done; this.track.stop(); // si queda viva, la próxima grabación sale con la duración mal
     const type = this.rec.mimeType || "video/webm"; return { blob: new Blob(this.chunks, { type }), codec: type, audio: false, ext: type.includes("mp4") ? "mp4" : "webm" };
   }
