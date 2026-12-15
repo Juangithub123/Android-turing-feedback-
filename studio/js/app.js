@@ -1,18 +1,21 @@
 // Turing Studio: estado, archivos, vista previa, interfaz y exportación.
 import { $, clamp, deep, sleep, uid, toast, store, even, fmtS, fmtTime, stamp, now } from "./util.js";
-import { DEFS, CATS, BLENDS, LOOKS, lookStack, newLayer, cloneLayer, layerName, normalizeLayer, whenOk, migrateV1Look, isGuideType } from "./catalog.js";
+import { DEFS, CATS, BLENDS, LOOKS, lookStack, newLayer, cloneLayer, layerName, normalizeLayer, whenOk, migrateV1Look, isGuideType, paramsOf } from "./catalog.js";
+import { parseISF, isfDefaults } from "./isf.js";
+import { ISF_EXAMPLES } from "./isfx.js";
 import { Engine } from "./engine.js";
 import { Renderer, isAnimated } from "./render.js";
 import * as ML from "./ml.js";
-import { readMeta, probeVideo, readFrames, VideoWriter, hasWebCodecs, seekEl, getMB } from "./media.js";
+import { readMeta, probeVideo, readFrames, VideoWriter, hasWebCodecs, seekEl, getMB, encHw } from "./media.js";
 import { env as menv, FORMATS, cropRect, outSize, viewAt, toSrc, motionOf, analyze, analysisNeeded, analysisReady, drawMarker, hasTrack, trackCover, trackGrid, lockInfo } from "./motion.js";
 import * as ED from "./editor.js";
 import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./objects.js";
 import { cutMaskAt } from "./cutout.js";
+import { sortPref } from "./gpusort.js";
 import { fmtDate, fmtGps } from "./cpu.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "2.3.0";
+export const VERSION = "2.5.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -124,6 +127,7 @@ function renderStrip() {
 $("files").addEventListener("change", e => { const f = e.target.files; if (f && f.length) addFiles(f); e.target.value = ""; });
 
 // ---------- vista previa ----------
+sortPref.gpu = store.get("turing-studio-device-v1", {}).sortGpu ?? null;
 let busy = false, rendering = false, showOrig = false, autoScale = store.get("turing-studio-device-v1", {}).autoScale || 1, emaMs = 0, lastScaleChange = 0;
 let lastLoadFrame = 0, photoPlay = true, photoT0 = now(), viewGuide = null, lastVidT = -1, frameCount = 0;
 const hasAnim = () => stack.some(isAnimated);
@@ -379,6 +383,42 @@ function openCatalog() {
   $("layerListBox").hidden = true; $("layerEditor").hidden = true; c.hidden = false; $("panel-layers").scrollTop = 0;
 }
 let selIdBefore = null;
+// ---------- shader ISF: ejemplos, abrir un .fs, editar el código y ver errores ----------
+function isfBlock(L, ed, guides) {
+  const info = parseISF(L.p.code);
+  const note = document.createElement("p"); note.className = "note"; note.textContent = info.ok ? (info.desc || "Shader sin descripción.") + (info.credit ? " · " + info.credit : "") : ""; if (info.ok) ed.appendChild(note);
+  const err = document.createElement("p"); err.className = "note warn isferr"; err.id = "isfErr"; ed.appendChild(err);
+  const showErr = () => { const e = !info.ok ? info.err : R.layerError(L.id); err.hidden = !e; err.textContent = e ? "Error en el shader: " + e : ""; };
+  showErr(); const tick = setInterval(() => { if (!document.body.contains(err)) return clearInterval(tick); showErr(); }, 700);
+  const setCode = (code, guide, keepOpen) => {
+    const keep = { g: L.p.g || "", g2: L.p.g2 || "" }; L.p = { code, ...keep, ...isfDefaults(code) }; L.anim = {};
+    if (guide && !L.p.g) { const g = guides.find(x => x.type === (guide === "depth" ? "g_depth" : "g_seg")); if (g) L.p.g = g.id; }
+    lookName = ""; commit(); changed(true); openEditor(L.id); if (keepOpen) { const b = [...$("layerEditor").querySelectorAll("button")].find(x => x.textContent === "Editar código"); if (b) b.click(); } };
+  const r1 = document.createElement("div"); r1.className = "row"; const l1 = document.createElement("div"); l1.className = "lab"; l1.textContent = "Ejemplos";
+  const ch = document.createElement("div"); ch.className = "chips";
+  for (const ex of ISF_EXAMPLES) { const b = chipEl(ex.name, ex.code === L.p.code); if (ex.guide) b.classList.add("guide"); b.title = ex.guide === "depth" ? "usa la profundidad" : ex.guide === "seg" ? "usa la máscara de personas y objetos" : "";
+    b.addEventListener("click", () => setCode(ex.code, ex.guide)); ch.appendChild(b); }
+  const h1 = document.createElement("div"); h1.className = "hintx"; h1.textContent = "Los verdes usan una guía: poné antes una capa de Profundidad o de Personas y objetos y elegila abajo.";
+  r1.append(l1, ch, h1); ed.appendChild(r1);
+  const acts = document.createElement("div"); acts.className = "acts";
+  const open = document.createElement("button"); open.className = "act ghost"; open.textContent = "Abrir .fs";
+  const fin = document.createElement("input"); fin.type = "file"; fin.accept = ".fs,.frag,.glsl,.txt,text/plain"; fin.hidden = true;
+  fin.addEventListener("change", async () => { const f = fin.files && fin.files[0]; if (!f) return; if (f.size > 64e3) { toast("El archivo es demasiado grande para un shader."); return; }
+    const code = await f.text(); const sh = parseISF(code); if (!sh.ok) { toast("No es un shader ISF: " + sh.err, 6000); return; } setCode(code, ""); toast("Shader cargado: " + (sh.name || f.name), 2000); });
+  open.addEventListener("click", () => fin.click());
+  const edit = document.createElement("button"); edit.className = "act ghost"; edit.textContent = "Editar código";
+  const save = document.createElement("button"); save.className = "act ghost"; save.textContent = "Bajar .fs";
+  save.addEventListener("click", () => download(new File([L.p.code], (layerName(L).replace(/[^\w\-áéíóúñ ]+/gi, "").trim().replace(/\s+/g, "-") || "shader") + ".fs", { type: "text/plain" })));
+  acts.append(open, edit, save, fin); ed.appendChild(acts);
+  const box = document.createElement("div"); box.className = "isfcode"; box.hidden = true;
+  const ta = document.createElement("textarea"); ta.spellcheck = false; ta.value = L.p.code; ta.rows = 16;
+  const apply = document.createElement("button"); apply.className = "act pri"; apply.textContent = "Aplicar";
+  apply.addEventListener("click", () => { const sh = parseISF(ta.value); if (!sh.ok) { err.hidden = false; err.textContent = "Error en el shader: " + sh.err; return; }
+    const keepVals = { ...L.p }; setCode(ta.value, "", true); for (const d of paramsOf(L)) if (keepVals[d.k] !== undefined && d.t !== "g") L.p[d.k] = keepVals[d.k]; persist(); dirty = true; });
+  ta.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); apply.click(); } });
+  box.append(ta, apply); ed.appendChild(box);
+  edit.addEventListener("click", () => { box.hidden = !box.hidden; edit.textContent = box.hidden ? "Editar código" : "Ocultar código"; if (!box.hidden) ta.focus(); });
+}
 function closeEditor() { selIdBefore = selId; selId = null; catalogOpen = false; viewGuide = null; $("catalog").hidden = true; $("layerEditor").hidden = true; $("layerListBox").hidden = false; buildLayers(); dirty = true; }
 
 // ---------- editor de una capa ----------
@@ -386,7 +426,7 @@ const ANIM_SHAPES = [["sin", "Seno"], ["tri", "Triángulo"], ["saw", "Rampa"], [
 const FMT = { ev: v => (v > 0 ? "+" : "") + v.toFixed(2) + " EV", pm: v => (v > 0 ? "+" : "") + Math.round(v * 100), pm3: v => (v > 0 ? "+" : "") + (v * 100).toFixed(1) + "%", deg: v => Math.round(v) + "°",
   px: v => v.toFixed(1) + " px", x: v => v.toFixed(2) + "×", int: v => String(Math.round(v)), fr: v => Math.round(v) + " cuadros", frN: v => v <= 1 ? "todos" : Math.round(v) + " cuadros",
   pct: v => Math.round(v * 100) + "%", sec: v => v.toFixed(2).replace(/0$/, "") + " s", bands: v => v <= 1 ? "continuo" : Math.round(v) + "", pct2: v => (v * 100).toFixed(2) + "%", hz: v => v.toFixed(2) + " Hz" };
-const fmtVal = (d, v) => d.f && FMT[d.f] ? FMT[d.f](+v) : Math.round(v * 100) + "%";
+const fmtVal = (d, v) => d.f && FMT[d.f] ? FMT[d.f](+v) : d.isf && (d.min < 0 || d.max > 1) ? (+v).toFixed(Math.abs(d.max - d.min) >= 20 ? 0 : Math.abs(d.max - d.min) >= 2 ? 1 : 3) : Math.round(v * 100) + "%";
 function paintRange(el) { el.style.setProperty("--p", ((el.value - el.min) / (el.max - el.min) * 100) + "%"); }
 function chipEl(label, pressed, color) { const b = document.createElement("button"); b.className = "chip"; b.setAttribute("aria-pressed", String(pressed)); if (color) { const s = document.createElement("i"); s.className = "sw8"; s.style.background = color; b.appendChild(s); } b.appendChild(document.createTextNode(label)); return b; }
 function openEditor(id) {
@@ -399,6 +439,7 @@ function openEditor(id) {
   const eye = head.querySelector('[data-a="eye"]'); eye.textContent = L.on ? "●" : "○"; eye.addEventListener("click", () => { L.on = !L.on; eye.textContent = L.on ? "●" : "○"; commit(); changed(); });
   head.querySelector('[data-a="back"]').addEventListener("click", closeEditor); ed.appendChild(head);
   const desc = document.createElement("p"); desc.className = "note"; desc.textContent = d.desc + (d.video ? " Se ve en la vista previa renderizada y al exportar." : ""); ed.appendChild(desc);
+  if (L.type === "isf") isfBlock(L, ed, guides);
   if (L.type === "clones" && item() && item().kind === "vid") { const b = document.createElement("button"); b.className = "act pri"; b.textContent = "Elegir objetos en el video"; b.style.alignSelf = "flex-start";
     b.addEventListener("click", () => ED.openEdit("objs")); ed.appendChild(b); }
   if (d.kind === "ml" || L.type === "g_depth" || L.type === "g_seg") { const st = document.createElement("p"); st.className = "note warn"; st.id = "edStatus"; ed.appendChild(st);
@@ -414,7 +455,7 @@ function openEditor(id) {
       pn.textContent = "Para cualquier cosa (una flor, una pared, el cielo): tocás lo que querés y, en video, lo seguís con keyframes. " + (c && c.fr.size ? "Este " + (it.kind === "vid" ? "video" : "archivo") + " tiene recorte en " + c.fr.size + (c.fr.size === 1 ? " cuadro." : " cuadros.") : "Todavía no hay nada elegido en este archivo.");
       pr.appendChild(pb); ed.append(pr, pn); } }
   const rows = []; // filas con condición "when"
-  for (const pd of d.params) {
+  for (const pd of paramsOf(L)) {
     if (pd.t === "h") { const s = document.createElement("div"); s.className = "sec"; s.textContent = pd.l; ed.appendChild(s); continue; }
     if (pd.video && item() && item().kind === "img") continue;
     const row = document.createElement("div"); row.className = "row"; if (pd.when) rows.push([row, pd.when]);
@@ -449,6 +490,11 @@ function openEditor(id) {
     } else if (pd.t === "s") {
       const b = document.createElement("button"); b.className = "sw"; b.setAttribute("role", "switch"); b.setAttribute("aria-checked", String(!!L.p[pd.k])); b.innerHTML = "<span></span><i></i>"; b.firstChild.textContent = pd.l;
       b.addEventListener("click", () => { L.p[pd.k] = !L.p[pd.k]; b.setAttribute("aria-checked", String(!!L.p[pd.k])); commit(); changed(); syncWhen(); }); row.appendChild(b);
+    } else if (pd.t === "k") { // color (shaders ISF)
+      const lab = document.createElement("div"); lab.className = "lab"; lab.innerHTML = "<span></span><b></b>"; lab.firstChild.textContent = pd.l;
+      const inp = document.createElement("input"); inp.type = "color"; inp.className = "colorin"; inp.value = /^#[0-9a-f]{6}$/i.test(L.p[pd.k]) ? L.p[pd.k] : pd.def; lab.querySelector("b").textContent = inp.value;
+      inp.addEventListener("input", () => { L.p[pd.k] = inp.value; lab.querySelector("b").textContent = inp.value; persist(); dirty = true; lookName = ""; });
+      inp.addEventListener("change", commit); row.append(lab, inp);
     } else if (pd.t === "x") {
       const lab = document.createElement("div"); lab.className = "lab"; lab.textContent = pd.l; const inp = document.createElement("input"); inp.type = "text"; inp.maxLength = 40; inp.value = L.p[pd.k] || "";
       inp.addEventListener("input", () => { L.p[pd.k] = inp.value; persist(); dirty = true; commitSoon(); }); row.append(lab, inp);
@@ -720,7 +766,9 @@ async function runExport(list, kind = "final", photoAsVideo = false) {
       if (list.length > 1) $("progTitle").textContent = "Exportando " + (q + 1) + " de " + list.length;
       await openItem(it);
       if (it.kind === "img" && !photoAsVideo) { files.push(await renderPhoto(it)); mirrorProg(); setProg((q + 1) / list.length); }
-      else { const r = await renderVideo(it, kind); if (!r) break; files.push(r.file);
+      else { let r; try { r = await renderVideo(it, kind); }
+        catch (e) { if (!e.encHang || e.soft || cancelReq) throw e; toast("El codificador de video por hardware se colgó: reintento con el de la CPU (queda guardado para la próxima).", 6000); r = await renderVideo(it, kind); }
+        if (!r) break; files.push(r.file);
         note += (r.warn ? " " + r.warn : "") + (!r.audio && kind === "final" && it.kind === "vid" && motionOf(it).speed === 1 && !r.warn ? " Sin audio (el original no tiene, o no se pudo copiar)." : "") +
           " " + r.frames + " cuadros en " + fmtTime(r.secs * 1000) + "."; }
     }
@@ -766,7 +814,7 @@ async function deviceInfo() {
   const gpu = await ML.gpuAvailable(), rows = [
     ["WebGPU (IA en GPU)", gpu ? "sí" : "no"], ["WebCodecs (exportar rápido)", hasWebCodecs() ? "sí" : "no (se graba en tiempo real)"],
     ["Núcleos para la IA en CPU", ML.threads() + (self.crossOriginIsolated ? "" : " (falta aislamiento: recargá la página)")],
-    ["GPU", E.renderer || "—"], ["Textura máxima", E.maxTex + " px"], ["Memoria", navigator.deviceMemory ? "~" + navigator.deviceMemory + " GB" : "—"]];
+    ["GPU", E.renderer || "—"], ["Textura máxima", E.maxTex + " px"], ["Memoria", navigator.deviceMemory ? "~" + navigator.deviceMemory + " GB" : "—"], ["Codificador de video", encHw() === "prefer-software" ? "software (el de hardware se colgó)" : "automático"]];
   $("devInfo").innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${String(v).replace(/</g, "&lt;")}</span>`).join("");
 }
 let benchRes = null;
@@ -779,7 +827,7 @@ $("benchBtn").addEventListener("click", async () => {
 });
 $("benchCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("benchOut").textContent); toast("Resultados copiados: pegámelos en el chat."); } catch { toast("No se pudo copiar: seleccioná el texto y copialo a mano."); } });
 $("benchApply").addEventListener("click", () => { if (!benchRes) return; const r = recommend(benchRes); G.prev = r.prev; autoScale = r.autoScale; ML.settings.ep = G.ep = "auto";
-  ML.saveProfile({ ep: r.ep, autoScale: r.autoScale }); ML.resetModels(); persist(); syncUI(); toast(r.text, 6000); });
+  ML.saveProfile({ ep: r.ep, autoScale: r.autoScale, sortGpu: r.sortGpu }); sortPref.gpu = r.sortGpu; R.reset(); ML.resetModels(); persist(); syncUI(); toast(r.text, 6000); });
 $("clearModels").addEventListener("click", async () => { try { await caches.delete("turing-vision-models"); ML.resetModels(); toast("Modelos borrados: se vuelven a bajar cuando haga falta."); } catch { toast("No se pudo borrar la caché."); } });
 
 // ---------- pestañas e interfaz ----------
@@ -833,3 +881,77 @@ async function initSW() {
 buildLooks(); buildLayers(); syncUI(); syncHist();
 initSW().then(takeShared);
 if (/[?&]debug\b/.test(location.search)) window.__studio = { get stack() { return stack; }, set stack(s) { stack = s; changed(true); }, items, E, R, ML, G, get cur() { return cur; }, select, runExport, openEditor, openEdit: ED.openEdit, get editMode() { return ED.editMode; }, applyLook: n => applyLook(allLooks().find(l => l.name === n)), get busy() { return busy; } };
+
+// ---------- escritorio: teclado, arrastrar y soltar, pegar y textos para mouse ----------
+const DESK = matchMedia("(hover: hover) and (pointer: fine)").matches;
+if (DESK) document.body.classList.add("desk");
+const typing = el => !!el && (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el.tagName === "INPUT" && !/^(range|checkbox|radio|button)$/.test(el.type)));
+const shown = id => { const b = $(id); return b && !b.hidden && !b.disabled && b.offsetParent !== null ? b : null; };
+const press = id => { const b = shown(id); if (b) b.click(); return !!b; };
+function stepVideo(d) { const it = item(); if (!it || it.kind !== "vid") return false; video.pause(); video.currentTime = clamp(video.currentTime + d, 0, it.dur || 0); dirty = true; syncUI(); return true; }
+function setOrig(on) { if (showOrig === on || (on && !item())) return; showOrig = on; $("badge").hidden = !on; dirty = true; }
+function cutSign(v) { const b = document.querySelector('#edSign [data-v="' + v + '"]'); if (!b || !shown("edCutBox")) return false; b.click(); return true; }
+window.addEventListener("keydown", e => {
+  if (e.defaultPrevented || e.isComposing || typing(e.target)) return;
+  const mod = e.ctrlKey || e.metaKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key, rng = e.target && e.target.type === "range";
+  let ok = false;
+  if (!$("result").hidden) ok = k === "Escape" && press("resClose");
+  else if (document.body.classList.contains("editing")) {
+    if (k === "Escape") ok = press("edDone");
+    else if (mod && k === "z" && !e.shiftKey) ok = press("edUndo");
+    else if (rng || mod || e.altKey) return;
+    else if (k === " ") ok = press("edStop") || press("edPlay");
+    else if (k === "ArrowLeft") ok = e.shiftKey ? press("edKeyP") : press("edPrev");
+    else if (k === "ArrowRight") ok = e.shiftKey ? press("edKeyN") : press("edNext");
+    else if (k === "+" || k === "=") ok = cutSign(1);
+    else if (k === "-") ok = cutSign(0);
+  } else {
+    if (mod && k === "z") ok = press(e.shiftKey ? "redoBtn" : "undoBtn");
+    else if (mod && k === "y") ok = press("redoBtn");
+    else if (mod && k === "o") { $("files").click(); ok = true; }
+    else if (mod && k === "d") { const L = stack.find(l => l.id === selId); if (L) { dupLayer(L); ok = true; } }
+    else if (k === "Escape") { if (selId != null || catalogOpen) { closeEditor(); ok = true; } }
+    else if (rng || mod || e.altKey) return;
+    else if (k === " ") ok = press("playBtn");
+    else if (k === "ArrowLeft" || k === "ArrowRight") ok = stepVideo((k === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 1 / (G.fps || 30)));
+    else if (k === "o") { if (!e.repeat) setOrig(true); ok = true; }
+  }
+  if (ok) { e.preventDefault(); if (k === " " && document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); }
+});
+window.addEventListener("keyup", e => { if (e.key.toLowerCase() === "o") setOrig(false); });
+window.addEventListener("blur", () => setOrig(false));
+
+// soltar archivos sobre la ventana: fotos y videos se abren; un .json de looks se importa
+let dragN = 0;
+const hasFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+const dropOff = () => { dragN = 0; document.body.classList.remove("dropping"); };
+window.addEventListener("dragenter", e => { if (!hasFiles(e)) return; e.preventDefault(); dragN++; document.body.classList.add("dropping"); });
+window.addEventListener("dragover", e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+window.addEventListener("dragleave", e => { if (hasFiles(e) && --dragN <= 0) dropOff(); });
+window.addEventListener("drop", e => {
+  if (!hasFiles(e)) return; e.preventDefault(); dropOff();
+  const fl = [...e.dataTransfer.files]; if (!fl.length) return;
+  if (ED.editMode) { toast("Cerrá el editor para abrir otros archivos."); return; }
+  const js = fl.filter(f => /\.json$/i.test(f.name) || f.type === "application/json");
+  if (js.length) { const dt = new DataTransfer(); dt.items.add(js[0]); $("looksFile").files = dt.files; $("looksFile").dispatchEvent(new Event("change")); }
+  if (js.length < fl.length) addFiles(fl.filter(f => !js.includes(f)));
+});
+// pegar una imagen copiada (Ctrl+V)
+window.addEventListener("paste", e => {
+  if (typing(e.target) || ED.editMode || !e.clipboardData) return;
+  const fl = [...e.clipboardData.files].filter(f => /^(image|video)\//.test(f.type)); if (!fl.length) return;
+  e.preventDefault(); addFiles(fl.map((f, i) => new File([f], "pegado-" + stamp() + (i ? "-" + i : "") + "." + ((f.type.split("/")[1] || "png").replace("jpeg", "jpg")), { type: f.type })));
+});
+
+// textos: en una computadora no se toca la pantalla, se hace clic
+if (DESK) {
+  const L = "a-zA-ZáéíóúñÁÉÍÓÚÑ", w = s => new RegExp("(?<![" + L + "])" + s + "(?![" + L + "])", "g");
+  const RULES = [[/Mantené apretado para ver/g, "Mantené apretado el clic (o la tecla O) para ver"], [w("Tocar un"), "Hacer clic en un"], [w("Al tocar"), "Al hacer clic"],
+    [w("tocando"), "haciendo clic en"], [w("tocalo"), "hacé clic en él"], [w("Tocá"), "Hacé clic en"], [w("tocá"), "hacé clic en"], [w("tocás"), "hacés clic en"],
+    [w("toques"), "clics"], [w("toque"), "clic"],
+    [w("Este teléfono"), "Esta computadora"], [w("este teléfono"), "esta computadora"], [w("El teléfono"), "La computadora"], [w("el teléfono"), "la computadora"], [w("tu teléfono"), "tu computadora"]];
+  const fix = n => { const s = n.nodeValue; if (!s || !/[Tt]oc|toque|apretado|teléfono/.test(s)) return; let t = s; for (const [a, b] of RULES) t = t.replace(a, b); if (t !== s) n.nodeValue = t; };
+  const walk = root => { if (root.nodeType === 3) return fix(root); const it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); for (let n; (n = it.nextNode());) fix(n); };
+  walk(document.body);
+  new MutationObserver(ms => { for (const m of ms) { if (m.type === "characterData") fix(m.target); else m.addedNodes.forEach(walk); } }).observe(document.body, { subtree: true, childList: true, characterData: true });
+}

@@ -24,6 +24,7 @@ export function sortParams(p, t) {
     case "spin": q.ang = (p.ang + t * p.aspeed * 90 * (0.3 + p.aamt * 2)) % 360; break;
     case "melt": q.len = p.len * (1 - p.aamt * (0.5 + 0.5 * Math.sin(ph - Math.PI / 2))) + 0.01; break;
     case "drift": q.drift = t * p.aspeed * (0.1 + p.aamt) * 0.5; break;
+    case "grow": q.steps = Math.round((8 + p.aamt * 292) * (0.5 - 0.5 * Math.cos(ph))); break; // "Ir ordenando": pasadas de pares e impares
   }
   return q;
 }
@@ -68,7 +69,9 @@ function sortBuffer(src, out, w, h, ang, p, q, guide, alphaMask = false) {
     const flush = (a, e) => { // ordena [a,e) partiendo en largos máximos con variación
       let st = a; while (st < e - 1) {
         const ml = Math.max(2, Math.round(baseLen * (1 - p.rand * hashf(li + 0.17, spanN++))));
-        const en = Math.min(e, st + ml), sub = lineBuf.subarray(st, en); sub.sort(); if (p.rev) sub.reverse();
+        const en = Math.min(e, st + ml), sub = lineBuf.subarray(st, en);
+        if (q.steps != null) { for (let r = 0, quiet = 0; r < q.steps && quiet < 2; r++) { let sw = false; for (let j = r & 1; j + 1 < sub.length; j += 2) { const x = sub[j], y = sub[j + 1]; if (p.rev ? x < y : x > y) { sub[j] = y; sub[j + 1] = x; sw = true; } } quiet = sw ? 0 : quiet + 1; } }
+        else { sub.sort(); if (p.rev) sub.reverse(); }
         for (let j = st; j < en; j++) { const v = lineBuf[j], o = idxBuf[j] * 4; out[o] = (v >>> 16) & 255; out[o + 1] = (v >>> 8) & 255; out[o + 2] = v & 255; }
         st = en;
       } };

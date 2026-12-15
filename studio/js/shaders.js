@@ -191,6 +191,7 @@ void main(){ vec2 o=gl_FragCoord.xy-uRes*0.5; float c=cos(uAng), s=sin(uAng); ve
 accum: `uniform sampler2D uA; uniform float uW; void main(){ vec2 uv=gl_FragCoord.xy/uRes; outColor=vec4(mix(texture(uA,uv).rgb,texture(uIn,uv).rgb,uW),1.0); }`,
 present: `void main(){ vec2 uv=gl_FragCoord.xy/uRes; outColor=vec4(texture(uIn,vec2(uv.x,1.0-uv.y)).rgb,1.0); }`,
 copy: `void main(){ outColor=texture(uIn,gl_FragCoord.xy/uRes); }`,
+flipy: `void main(){ vec2 uv=gl_FragCoord.xy/uRes; outColor=texture(uIn,vec2(uv.x,1.0-uv.y)); }`,
 solid: `uniform vec4 uC; void main(){ outColor=uC; }`,
 // filtro dual de Kawase: bajar y subir
 down: `uniform vec2 uHalf; void main(){ vec2 uv=gl_FragCoord.xy/uRes;
@@ -223,6 +224,52 @@ void main(){ vec2 uv=gl_FragCoord.xy/uRes; vec2 tuv=1.0-uv; vec2 gv=(vec2(0.5)-t
   vec2 hv=dn*uHaloR; vec2 ho=fract(tuv+hv); float hw=pow(max(1.0-length(vec2(0.5)-ho)/0.7071,0.0),5.0); r+=chromaS(ho,dn,cd*2.0)*hw*uHalo;
   outColor=vec4(r,1.0); }`,
 };
+
+// ---------- pixel sorting en la GPU ----------
+// Se trabaja en un "espacio de líneas": x = posición a lo largo de la dirección de ordenamiento, y = número de línea.
+// ps_prep arma cada elemento (color empaquetado, clave, comienzo de tramo), ps_scan propaga el comienzo del tramo
+// (máximo acumulado, log2(N) pasadas), ps_key arma la clave compuesta tramo·1024 + clave (así un único ordenamiento
+// de la línea entera ordena cada tramo por separado), ps_bit es una pasada del ordenamiento bitonic, ps_oe una de
+// pares e impares (el modo progresivo) y ps_out vuelve a la imagen.
+const PS_MAP = `uniform vec2 uImg, uLn, uD, uE;
+ivec2 pixAt(float j, float li){ vec2 p=uImg*0.5+(j+0.5-uLn.x*0.5)*uD+(li+0.5-uLn.y*0.5)*uE; return ivec2(floor(p+1e-3)); }
+bool insideP(ivec2 q){ return q.x>=0&&q.y>=0&&q.x<int(uImg.x+0.5)&&q.y<int(uImg.y+0.5); }
+`;
+Object.assign(INTERNAL, {
+ps_prep: PS_MAP + `uniform sampler2D uGuide; uniform float uGKey, uGCut, uGPix, uKey, uCutKey, uSpan, uLo, uHi, uEdge, uDrift;
+vec3 at(sampler2D s, ivec2 q){ return texture(s,(vec2(q)+0.5)/uImg).rgb; }
+float keyOf(vec3 c, float m){ c=floor(c*255.0+0.5)/255.0; if(m<0.5) return floor(luma(c)*255.0)/255.0; vec3 h=rgb2hsv(c);
+  if(m<1.5) return h.x; if(m<2.5) return h.y; if(m<3.5) return c.r; if(m<4.5) return c.g; return c.b; }
+float cutV(float j, float li){ ivec2 q=pixAt(mod(j+uDrift,uLn.x),li); if(!insideP(q)) return 0.0; return keyOf(uGCut>0.5?at(uGuide,q):at(uIn,q), uGCut>0.5?0.0:uCutKey); }
+bool inSpan(float j, float li, float cut){ if(!insideP(pixAt(j,li))) return false; return uSpan>0.5 || (cut>=uLo&&cut<=uHi); }
+void main(){ float j=floor(gl_FragCoord.x), li=floor(gl_FragCoord.y);
+  if(j>=uLn.x){ outColor=vec4(0.0,0.0,j,1.0); return; }
+  ivec2 q=pixAt(j,li); bool ins=insideP(q);
+  vec3 c=ins?(uGPix>0.5?at(uGuide,q):at(uIn,q)):vec3(0.0), kc=ins?(uGKey>0.5?at(uGuide,q):at(uIn,q)):vec3(0.0);
+  float k=keyOf(kc,uGKey>0.5?0.0:uKey), packed=dot(floor(c*255.0+0.5),vec3(65536.0,256.0,1.0)), cut=cutV(j,li);
+  if(!inSpan(j,li,cut)){ outColor=vec4(packed,k,j,1.0); return; }
+  bool start=j<0.5;
+  if(!start){ float pc=cutV(j-1.0,li); if(!inSpan(j-1.0,li,pc)) start=true; else if(abs(uSpan-1.0)<0.5 && abs(cut-pc)>uEdge) start=true; }
+  outColor=vec4(packed,k,start?j:-1.0,0.0); }`,
+ps_scan: `uniform float uStep; void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec4 a=texelFetch(uIn,p,0); int st=int(uStep);
+  if(p.x>=st) a.b=max(a.b,texelFetch(uIn,ivec2(p.x-st,p.y),0).b); outColor=a; }`,
+ps_key: `uniform float uBaseLen, uRand, uRev; void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec4 a=texelFetch(uIn,p,0); float j=float(p.x), li=float(p.y), comp;
+  if(a.a>0.5) comp=j*1024.0;
+  else { float s=a.b, ml=max(2.0,floor(uBaseLen*(1.0-uRand*h12(vec2(li+0.17,s*0.731)))+0.5)), cs=s+floor((j-s)/ml)*ml; float k=uRev>0.5?1.0-a.g:a.g; comp=cs*1024.0+floor(k*1023.0+0.5); }
+  outColor=vec4(comp,a.r,0.0,1.0); }`,
+ps_bit: `uniform float uK, uJ; void main(){ ivec2 p=ivec2(gl_FragCoord.xy); int k=int(uK), jj=int(uJ), px=p.x^jj;
+  vec4 a=texelFetch(uIn,p,0), b=texelFetch(uIn,ivec2(px,p.y),0);
+  bool aLess=a.r<b.r||(a.r==b.r&&a.g<b.g), keepMin=((p.x&k)==0)==(p.x<px);
+  outColor=keepMin==aLess?a:b; }`,
+ps_oe: `uniform float uPar, uN; void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec4 a=texelFetch(uIn,p,0); int par=int(uPar), px=((p.x-par)&1)==0?p.x+1:p.x-1;
+  if(px<0||px>=int(uN)){ outColor=a; return; } vec4 b=texelFetch(uIn,ivec2(px,p.y),0);
+  if(floor(a.r/1024.0)!=floor(b.r/1024.0)){ outColor=a; return; }
+  bool aLess=a.r<b.r||(a.r==b.r&&a.g<b.g); outColor=(p.x<px)==aLess?a:b; }`,
+ps_out: PS_MAP + `uniform sampler2D uS; uniform float uK;
+void main(){ vec2 uv=gl_FragCoord.xy/uRes, p=gl_FragCoord.xy*uK-uImg*0.5; float j=floor(dot(p,uD)+uLn.x*0.5), li=floor(dot(p,uE)+uLn.y*0.5);
+  if(j<0.0||li<0.0||j>=uLn.x||li>=uLn.y){ outColor=vec4(tex(uv),1.0); return; }
+  float c=texelFetch(uS,ivec2(j,li),0).g; outColor=vec4(floor(c/65536.0),mod(floor(c/256.0),256.0),mod(c,256.0),255.0)/255.0; }`,
+});
 
 // composición de efectos de varias pasadas (uA = resultado desenfocado / destello, uB = extra)
 const COMP = {

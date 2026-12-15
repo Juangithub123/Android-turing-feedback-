@@ -187,6 +187,25 @@ pre.bench{white-space:pre-wrap;font:400 10px/1.5 var(--mono);background:rgba(232
 .toast{position:fixed;z-index:30;left:50%;top:calc(env(safe-area-inset-top,0px) + 58px);transform:translateX(-50%);max-width:calc(100% - 32px);background:var(--fg);color:var(--bg);padding:10px 14px;border-radius:8px;font-size:11px;line-height:1.45;transition:opacity .25s;pointer-events:none}
 .toast.off{opacity:0}
 @media (min-width:900px){ body{display:grid;grid-template-columns:1fr 420px;grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"top top" "stage sheet" "strip sheet"} .top{grid-area:top} .stage{grid-area:stage} .strip{grid-area:strip;padding-bottom:8px} .sheet{grid-area:sheet;display:flex;flex-direction:column;min-height:0;border-top:0;border-left:1px solid var(--line)} .panel{height:auto;max-height:none;flex:1;min-height:0} }
+.isfcode{display:flex;flex-direction:column;gap:8px}
+.isfcode textarea{width:100%;min-height:260px;resize:vertical;background:#0b0c0f;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px;font:400 11px/1.45 var(--mono);user-select:text;-webkit-user-select:text;tab-size:2;white-space:pre;overflow:auto}
+.isfcode .act{align-self:flex-start}
+input[type=color].colorin{appearance:none;-webkit-appearance:none;width:100%;height:34px;border:1px solid var(--line);border-radius:8px;background:none;padding:2px;cursor:pointer}
+input[type=color].colorin::-webkit-color-swatch-wrapper{padding:0}input[type=color].colorin::-webkit-color-swatch{border:0;border-radius:6px}input[type=color].colorin::-moz-color-swatch{border:0;border-radius:6px}
+.desk-only{display:none}
+body.desk .desk-only{display:block}
+.empty p.keys{font-size:10px;max-width:60ch;opacity:.85}
+body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;border:2px dashed var(--accent);border-radius:16px;background:rgba(7,8,10,.72);display:grid;place-items:center;color:var(--fg);font:500 16px/1 var(--mono);z-index:999;pointer-events:none}
+@media (hover:hover) and (pointer:fine){
+  .act:not(:disabled):hover{background:rgba(255,181,71,.1)} .act.pri:not(:disabled):hover{filter:brightness(1.1)} .act.ghost:not(:disabled):hover{border-color:var(--fg)}
+  .ibtn:not(:disabled):hover{border-color:var(--fg)} .chip:hover{border-color:var(--fg)} .tab:hover{color:var(--fg)}
+  .look:hover canvas{border-color:var(--line)} .lrow:hover{background:rgba(232,226,210,.05)} .lrow .eye:hover,.lrow .mv:hover{color:var(--accent)}
+  .big:hover{background:rgba(255,181,71,.16)} .stage{cursor:grab} .stage:active{cursor:grabbing}
+  input[type=range]{cursor:pointer;height:24px} input[type=range]::-webkit-slider-thumb{width:16px;height:16px;margin-top:-6.5px} input[type=range].hue::-webkit-slider-thumb{margin-top:-5px}
+  .panel{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+}
+@media (min-width:1500px){ body{grid-template-columns:1fr 480px} }
+@media (min-width:2200px){ body{grid-template-columns:1fr 540px} }
 @media (prefers-reduced-motion:reduce){.sw i,.sw i::after,.bar i,.hint{transition:none}}
 .top .ic{display:none}
 @media (max-width:440px){.top .tx{display:none}.top .ic{display:inline}.top #camBtn,.top #openBtn{min-width:40px;padding:0 10px}}
@@ -196,8 +215,8 @@ pre.bench{white-space:pre-wrap;font:400 10px/1.5 var(--mono);background:rgba(232
 
 <header class="top">
   <div class="brand">Turing Studio<small id="sub">Capas para foto, video y cámara</small></div>
-  <button class="ibtn icon" id="undoBtn" aria-label="Deshacer" title="Deshacer" disabled>↶</button>
-  <button class="ibtn icon" id="redoBtn" aria-label="Rehacer" title="Rehacer" disabled>↷</button>
+  <button class="ibtn icon" id="undoBtn" aria-label="Deshacer" title="Deshacer (Ctrl+Z)" disabled>↶</button>
+  <button class="ibtn icon" id="redoBtn" aria-label="Rehacer" title="Rehacer (Ctrl+Shift+Z)" disabled>↷</button>
   <button class="ibtn" id="camBtn" aria-label="Cámara en vivo"><span class="ic">◉</span><span class="tx">Cámara</span></button>
   <button class="ibtn" id="openBtn" aria-label="Abrir fotos o videos"><span class="ic">+</span><span class="tx">Abrir</span></button>
   <button class="ibtn pri" id="expBtn" disabled>Exportar</button>
@@ -223,6 +242,7 @@ pre.bench{white-space:pre-wrap;font:400 10px/1.5 var(--mono);background:rgba(232
   <section class="empty" id="empty">
     <h1>Turing<br><span>Studio</span></h1>
     <p>Abrí fotos y videos (o compartilos desde la galería), o usá la cámara en vivo. Apilá capas de efectos, reordenalas y exportá para Instagram. Todo se procesa en tu teléfono.</p>
+    <p class="desk-only keys">También podés soltar archivos acá o pegar una imagen con Ctrl+V.<br>Espacio: reproducir · ←/→: cuadro a cuadro (Shift: 1 s) · O: ver el original · Ctrl+Z / Ctrl+Shift+Z: deshacer y rehacer · Ctrl+D: duplicar la capa abierta · Esc: cerrar</p>
     <div class="bigs">
       <button class="big" id="emptyOpen"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-9 9"/></svg>Abrir</button>
       <button class="big" id="emptyCam"><svg viewBox="0 0 24 24"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg>Cámara</button>

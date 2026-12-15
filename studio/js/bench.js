@@ -3,6 +3,8 @@
 import { Renderer } from "./render.js";
 import { lookStack, newLayer } from "./catalog.js";
 import { pixelSort } from "./cpu.js";
+import { encGuard, encHw } from "./media.js";
+import { gpuSort, canGpuSort } from "./gpusort.js";
 import { fetchCached, median, sleep, even } from "./util.js";
 
 const now = () => performance.now();
@@ -57,6 +59,11 @@ export async function runBench({ E, ML, getMB, hasWebCodecs, VERSION }, onp = ()
     const sp = newLayer("pixelsort").p;
     res.cpu.sort540 = await timeIt(() => { pixelSort(new Uint8ClampedArray(px), 540, 675, sp, null, 0); }, 3);
     res.cpu.sort540ang = await timeIt(() => { pixelSort(new Uint8ClampedArray(px), 540, 675, { ...sp, ang: 30 }, null, 0); }, 2);
+    if (canGpuSort(E)) { await step(0.29, "Pixel sorting en GPU");
+      const s5 = E.tex(540, 675), d5 = E.tex(540, 675), tl = []; E.upload(s5, new Uint8Array(px.buffer), 540, 675);
+      const gs = o => { gpuSort(E, s5, null, d5, o, 0, (w, h, f) => { const t = E.tex(w, h, f); tl.push(t); return t; }); E.finish(); for (const t of tl.splice(0)) E.release(t); };
+      try { res.gpu.sort540 = await timeIt(() => gs(sp), 3); res.gpu.sort540ang = await timeIt(() => gs({ ...sp, ang: 30 }), 2); } catch (e) { res.gpu.sortErr = e.message; }
+      E.destroy(s5); E.destroy(d5); }
   } finally { R.reset(); E.destroy(src); E.trim(); }
 
   // ---------- IA ----------
@@ -94,19 +101,26 @@ export async function runBench({ E, ML, getMB, hasWebCodecs, VERSION }, onp = ()
       await step(0.82, "Codificando video de prueba");
       const MB = await getMB(), W = 1080, H = 1350, fps = 30, n = 45;
       const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
-      const codec = await MB.getFirstEncodableVideoCodec(["avc", "hevc", "vp9", "av1"], { width: W, height: H, frameRate: fps });
+      const codec = await encGuard(MB.getFirstEncodableVideoCodec(["avc", "hevc", "vp9", "av1"], { width: W, height: H, frameRate: fps }), 20000);
       if (!codec) throw new Error("sin códec para 1080×1350");
-      const out = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: "in-memory" }), target: new MB.BufferTarget() });
-      const vs = new MB.CanvasSource(c, { codec, bitrate: new MB.Quality("high"), keyFrameInterval: 2 }); out.addVideoTrack(vs, { frameRate: fps }); await out.start();
-      let t0 = now();
-      for (let i = 0; i < n; i++) { x.drawImage(img, -i * 4, 0); x.fillStyle = "#000"; x.fillText(String(i), 20, 40); await vs.add(i / fps, 1 / fps); }
-      await out.finalize(); const encMs = now() - t0;
-      res.video = { codec, encFps: n / encMs * 1000 };
+      let out = null, encMs = 0, hw = encHw(), hung = "";
+      for (let tries = 0; tries < 2; tries++) {
+        hw = encHw(); out = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: "in-memory" }), target: new MB.BufferTarget() });
+        const o = out, vs = new MB.CanvasSource(c, { codec, bitrate: new MB.Quality("high"), keyFrameInterval: 2, hardwareAcceleration: hw }); o.addVideoTrack(vs, { frameRate: fps }); await o.start();
+        const kill = () => o.cancel().catch(() => { });
+        try {
+          const t0 = now();
+          for (let i = 0; i < n; i++) { x.drawImage(img, -i * 4, 0); x.fillStyle = "#000"; x.fillText(String(i), 20, 40); await encGuard(vs.add(i / fps, 1 / fps), i ? 15000 : 30000, kill); onp(0.82 + 0.08 * i / n, "Codificando video de prueba · " + (i + 1) + " de " + n); }
+          await encGuard(o.finalize(), 45000, kill); encMs = now() - t0; break;
+        } catch (e) { if (!e.encHang || e.soft) throw e; hung = "el codificador por hardware se colgó; se usa el de software"; await step(0.82, "Codificando video de prueba (software)"); }
+      }
+      res.video = { codec, encFps: n / encMs * 1000, hw: hw === "prefer-software" ? "software" : "auto", note: hung };
       await step(0.9, "Decodificando video de prueba");
       const inp = new MB.Input({ source: new MB.BufferSource(out.target.buffer), formats: MB.ALL_FORMATS }), vt = await inp.getPrimaryVideoTrack();
-      const sink = new MB.CanvasSink(vt, { width: 540, height: 676, fit: "fill", poolSize: 2 }); let m = 0; t0 = now();
-      for await (const fr of sink.canvases()) { if (fr) m++; }
-      res.video.decFps = m / (now() - t0) * 1000;
+      const sink = new MB.CanvasSink(vt, { width: 540, height: 676, fit: "fill", poolSize: 2 }); let m = 0; const t1 = now();
+      let tm; const dec = (async () => { for await (const fr of sink.canvases()) { if (fr) m++; } })();
+      await Promise.race([dec, new Promise((_, rej) => tm = setTimeout(() => rej(new Error("el decodificador de video dejó de responder")), 60000))]).finally(() => clearTimeout(tm));
+      res.video.decFps = m / (now() - t1) * 1000;
     } catch (e) { res.video.err = e.message; }
   } else res.video = { err: "sin WebCodecs: se exporta grabando en tiempo real" };
   onp(1, "Listo");
@@ -124,14 +138,15 @@ export function benchText(r) {
   L.push(""); L.push("Capas en GPU (ms por cuadro; liviana / película / pesada):");
   for (const k of LONG) { const g = r.gpu[k]; if (g) L.push("  " + Math.round(k * 0.8) + "×" + k + ": " + f0(g.liviana) + " / " + f0(g.pelicula) + " / " + f0(g.pesada)); }
   L.push("Lectura de píxeles 1080×1350: " + f0(r.gpu.read) + " ms");
-  L.push("Pixel sorting 540×675: " + f0(r.cpu.sort540) + " ms (en ángulo: " + f0(r.cpu.sort540ang) + " ms)");
+  L.push("Pixel sorting 540×675 en CPU: " + f0(r.cpu.sort540) + " ms (en ángulo: " + f0(r.cpu.sort540ang) + " ms)");
+  L.push("Pixel sorting 540×675 en GPU: " + (r.gpu.sortErr ? "error: " + r.gpu.sortErr : r.gpu.sort540 == null ? "no disponible" : f0(r.gpu.sort540) + " ms (en ángulo: " + f0(r.gpu.sort540ang) + " ms)"));
   L.push(""); L.push("IA (crear sesión / primera / siguientes, ms):");
   const lab = { depthFast: "Profundidad rápida", depth: "Profundidad precisa", seg: "Segmentación" };
   for (const [k, v] of Object.entries(r.ml)) {
     if (v.err) { L.push("  " + lab[k] + ": " + v.err); continue; }
     for (const [ep, x] of Object.entries(v)) L.push("  " + lab[k] + " " + (ep === "webgpu" ? "GPU" : "CPU") + ": " + (x.err ? "error: " + x.err : f0(x.create) + " / " + f0(x.first) + " / " + f0(x.ms) + " (" + x.size + ")"));
   }
-  L.push(""); L.push("Video: " + (r.video.err ? r.video.err : "códec " + r.video.codec + " · codifica " + r.video.encFps.toFixed(1) + " cuadros/s a 1080×1350" + (r.video.decFps ? " · decodifica " + r.video.decFps.toFixed(1) + " cuadros/s" : "")));
+  L.push(""); L.push("Video: " + (r.video.err ? r.video.err : "códec " + r.video.codec + " · codifica " + r.video.encFps.toFixed(1) + " cuadros/s a 1080×1350" + (r.video.hw === "software" ? " (por software)" : "") + (r.video.note ? " · " + r.video.note : "") + (r.video.decFps ? " · decodifica " + r.video.decFps.toFixed(1) + " cuadros/s" : "")));
   const rec = recommend(r); L.push(""); L.push("Recomendación: " + rec.text);
   return L.join("\n");
 }
@@ -152,6 +167,8 @@ export function recommend(r) {
   for (const k of Object.keys(ep)) if (ms[k]) t.push(nm[k] + " en " + (ep[k] === "webgpu" ? "GPU" : "CPU") + " (~" + Math.round(ms[k]) + " ms).");
   if (ms.depth && ms.depthFast && ms.depth > 400 && ms.depthFast < ms.depth * 0.6) t.push("Para video conviene la profundidad rápida.");
   if (r.video && r.video.encFps) t.push("Exportar: ~" + Math.round(Math.min(r.video.encFps, 1000 / Math.max(1, (r.gpu[1280] || {}).pelicula || 30))) + " cuadros/s con un look tipo película.");
+  const sortGpu = r.gpu.sort540 != null && r.cpu.sort540 != null ? r.gpu.sort540 < r.cpu.sort540 : null;
+  if (sortGpu != null) t.push("Pixel sorting en " + (sortGpu ? "GPU" : "CPU") + " (~" + f0(sortGpu ? r.gpu.sort540 : r.cpu.sort540) + " ms a 540×675).");
   if (!r.device.coi) t.push("Recargá la página para activar la IA multinúcleo.");
-  return { autoScale, prev, ep, text: t.join(" ") };
+  return { autoScale, prev, ep, sortGpu, text: t.join(" ") };
 }

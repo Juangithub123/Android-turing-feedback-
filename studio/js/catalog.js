@@ -1,6 +1,8 @@
 // Catálogo de capas: cada tipo declara sus parámetros. De acá salen la interfaz, los uniforms del shader,
 // la animación de parámetros y los looks. Para agregar un efecto: definirlo acá y su shader en shaders.js
 // (o su función en cpu.js si corre en la CPU).
+import { parseISF, isfParams, isfDefaults } from "./isf.js";
+import { ISF_EXAMPLES } from "./isfx.js";
 import { deep, uid } from "./util.js";
 
 // ---------- paletas ----------
@@ -13,7 +15,7 @@ export const LIGHTCOLS = [["white", "Blanco", "#ffffff"], ["warm", "Cálido", "#
 export const STREAKCOLS = [["blue", "Azul", "#5a8cff"], ["amber", "Ámbar", "#ffb547"], ["white", "Blanco", "#ffffff"], ["teal", "Turquesa", "#4fe0d0"]];
 export const BLENDS = [["normal", "Normal"], ["screen", "Trama"], ["multiply", "Multiplicar"], ["overlay", "Superponer"], ["soft", "Luz suave"], ["add", "Sumar"], ["lighten", "Aclarar"], ["darken", "Oscurecer"], ["difference", "Diferencia"], ["color", "Color"], ["luminosity", "Luminosidad"]];
 
-export const CATS = [["color", "Color"], ["film", "Película y óptica"], ["print", "Impresión"], ["glitch", "Glitch y sorting"], ["time", "Tiempo"], ["depth", "Profundidad"], ["over", "Superposición"], ["guide", "Guías"]];
+export const CATS = [["color", "Color"], ["film", "Película y óptica"], ["print", "Impresión"], ["glitch", "Glitch y sorting"], ["time", "Tiempo"], ["depth", "Profundidad"], ["over", "Superposición"], ["isf", "Shaders ISF"], ["guide", "Guías"]];
 
 // Tipos de parámetro: r = deslizador, c = chips, s = interruptor, x = texto, g = elegir guía.
 // when: "k" (verdadero), "k=v", "k!v", "k>n", "a=v1|v2"; varias condiciones separadas por "&".
@@ -101,7 +103,9 @@ export const DEFS = {
     R("rgb", "Separación RGB", 0, 1, 0.4), R("lines", "Líneas", 0, 1, 0.3), R("noise", "Ruido", 0, 1, 0.15),
     R("post", "Posterizar", 0, 1, 0), R("speed", "Velocidad", 0, 30, 8, 0.5, "hz"), R("seed", "Semilla", 0, 100, 7, 1, "int")] },
 
-  pixelsort: { name: "Pixel sorting", cat: "glitch", kind: "cpu", cost: 4, desc: "ordena píxeles por tramos, animable", params: [
+  // shader ISF: los parámetros salen de la cabecera del código (isfParams); p.code guarda el shader
+  isf: { name: "Shader ISF", cat: "isf", kind: "gpu", cost: 2, desc: "cargá un .fs de ISF o elegí un ejemplo; usa guías como imágenes", params: [] },
+  pixelsort: { name: "Pixel sorting", cat: "glitch", kind: "gpu", cost: 3, desc: "ordena píxeles por tramos, animable", params: [
     R("ang", "Dirección", 0, 360, 90, 1, "deg", { hint: "0° horizontal · 90° vertical" }), S("rev", "Invertir orden"),
     C("key", "Ordenar por", [["luma", "Luz"], ["hue", "Tono"], ["sat", "Saturación"], ["r", "Rojo"], ["g", "Verde"], ["b", "Azul"]], "luma"),
     C("span", "Qué tramos", [["thr", "Umbral"], ["edge", "Bordes"], ["rand", "Aleatorios"], ["all", "Línea entera"]], "thr"),
@@ -109,9 +113,10 @@ export const DEFS = {
     R("edge", "Sensibilidad", 0.02, 0.6, 0.15, 0.01, null, { when: "span=edge" }), R("len", "Largo máximo", 0.02, 1, 0.5), R("rand", "Variación del largo", 0, 1, 0.3),
     H("Guía"), G("g", "Guía (opcional)", { hint: "la guía decide los tramos y el orden; los píxeles son los de la imagen" }),
     C("gUse", "Usar la guía para", [["both", "Tramos y orden"], ["cuts", "Solo tramos"], ["key", "Solo orden"], ["pixels", "Ordenar sus píxeles"]], "both", { when: "g" }),
-    H("Animación"), C("anim", "Movimiento", [["none", "Quieto"], ["breath", "Respirar (umbral)"], ["spin", "Girar"], ["melt", "Derretir"], ["drift", "Deriva"]], "none"),
+    H("Animación"), C("anim", "Movimiento", [["none", "Quieto"], ["breath", "Respirar (umbral)"], ["spin", "Girar"], ["melt", "Derretir"], ["drift", "Deriva"], ["grow", "Ir ordenando"]], "none"),
     R("aspeed", "Velocidad", 0.02, 3, 0.4, 0.01, "hz", { when: "anim!none" }), R("aamt", "Amplitud", 0, 1, 0.4, 0.01, null, { when: "anim!none" }),
-    H("Rendimiento"), C("res", "Detalle", [["1", "Completo"], ["0.5", "Medio"], ["0.33", "Rápido"]], "1")] },
+    H("Rendimiento"), C("res", "Detalle", [["1", "Completo"], ["0.5", "Medio"], ["0.33", "Rápido"]], "1"),
+    C("eng", "Dónde ordenar", [["auto", "Auto"], ["gpu", "GPU"], ["cpu", "CPU"]], "auto", { hint: "Auto usa lo que midió este equipo (Ajustes → Medir); sin medición, la GPU. Si la GPU no puede, usa la CPU sola" })] },
 
   displace: { name: "Desplazar por guía", cat: "glitch", kind: "gpu", cost: 0.5, desc: "corre los píxeles según una guía", params: [
     G("g", "Guía"), R("amt", "Cantidad", -1, 1, 0.3, 0.01, "pm"), R("ang", "Ángulo", 0, 360, 0, 1, "deg"),
@@ -231,6 +236,10 @@ export const isGuideType = t => !!(DEFS[t] && DEFS[t].guide);
 
 // ---------- capas ----------
 export function paramDefaults(type) { const p = {}; for (const d of DEFS[type].params) if (d.k) p[d.k] = d.def; return p; }
+// parámetros de una capa: los del tipo y, en un shader ISF, los de su cabecera
+export const paramsOf = L => L.type === "isf" ? isfParams(L.p.code) : DEFS[L.type].params;
+function fillIsf(L) { if (L.type !== "isf") return L; if (typeof L.p.code !== "string") L.p.code = ISF_EXAMPLES[0].code; const d = isfDefaults(L.p.code); for (const k in d) if (L.p[k] === undefined) L.p[k] = d[k]; return L; }
+export const isfInfo = L => parseISF(L.p.code);
 export function newLayer(type, over = {}) {
   const L = { id: uid(), type, on: true, name: "", op: 1, blend: "normal", out: isGuideType(type) ? "guide" : "img",
     mask: { src: "none", lo: 0, hi: 1, soft: 0.1, inv: false }, anim: {}, p: paramDefaults(type) };
@@ -238,15 +247,16 @@ export function newLayer(type, over = {}) {
   for (const k of ["on", "name", "op", "blend", "out"]) if (over[k] !== undefined) L[k] = over[k];
   if (over.mask) Object.assign(L.mask, over.mask);
   if (over.anim) L.anim = deep(over.anim);
-  return L;
+  return fillIsf(L);
 }
-export function cloneLayer(L) { const c = deep(L); c.id = uid(); c.name = (L.name || DEFS[L.type].name) + " (copia)"; return c; }
-export const layerName = L => L.name || DEFS[L.type].name;
+export function cloneLayer(L) { const c = deep(L); c.id = uid(); c.name = layerName(L) + " (copia)"; return c; }
+export const layerName = L => L.name || (L.type === "isf" && parseISF(L.p.code).ok ? isfName(L) : DEFS[L.type].name);
+const isfName = L => { const e = ISF_EXAMPLES.find(x => x.code === L.p.code); return e ? e.name : parseISF(L.p.code).name || "Shader ISF"; };
 // completa una capa guardada con lo que falte (parámetros nuevos) y descarta tipos desconocidos
 export function normalizeLayer(L) {
   if (!L || !DEFS[L.type]) return null;
   const n = newLayer(L.type); Object.assign(n.p, L.p || {}); for (const k of ["id", "on", "name", "op", "blend", "out"]) if (L[k] !== undefined) n[k] = L[k];
-  Object.assign(n.mask, L.mask || {}); n.anim = L.anim || {}; return n;
+  Object.assign(n.mask, L.mask || {}); n.anim = L.anim || {}; return fillIsf(n);
 }
 // ¿se cumple la condición "when" de un parámetro?
 export function whenOk(when, p) {
@@ -262,6 +272,7 @@ export function whenOk(when, p) {
 
 // ---------- looks (pilas de capas) ----------
 const L = (type, p = {}, extra = {}) => newLayer(type, { p, ...extra });
+const EX = name => ISF_EXAMPLES.find(e => e.name === name).code;
 export const LOOKS = [
   ["Natural+", () => [L("grade", { con: 0.12, sat: 0.08, sh: 0.25, hi: -0.25, vib: 0.15 }), L("sharpen", { amt: 0.45 }), L("grain", { amt: 0.12, size: 1.2 }), L("vignette", { amt: 0.12 })]],
   ["Tibio", () => [L("grade", { temp: 0.3, con: -0.05, sat: -0.08, fade: 0.18, split: 0.3 }), L("halation", { amt: 0.5 }), L("glow", { mode: "mist", amt: 0.3, rad: 0.45 }), L("vignette", { amt: 0.25 }), L("grain", { amt: 0.32, size: 1.6 })]],
@@ -290,6 +301,9 @@ export const LOOKS = [
   ["Inflado brillante", () => { const d = L("g_depth", { smooth: 0.6 }); return [d, L("lightfx", { g: d.id, style: "chrome", thr: 0.42, bg: "pink", relief: 0.7, shine: 0.75, glow: 0.7, grain: 0.35 })]; }],
   ["Curvas de nivel", () => { const d = L("g_depth", {}); return [d, L("depthfx", { g: d.id, fx: "lines", lines: 18, speed: 0.25, pal: "turbo", amt: 0.6 }), L("grain", { amt: 0.15 })]; }],
   ["Riso ámbar", () => [L("grade", { con: 0.25 }), L("riso", { mode: "duo", off: 5, ang: 60, ink1: "black", ink2: "amber", half: true, hsize: 6 }), L("grain", { amt: 0.2, size: 1.4 })]],
+  ["Niebla de color", () => { const d = L("g_depth", {}); return [d, L("isf", { code: EX("Niebla de profundidad"), g: d.id }), L("grain", { amt: 0.18 })]; }],
+  ["Foto 3D", () => { const d = L("g_depth", {}); return [d, L("isf", { code: EX("Parallax 3D"), g: d.id })]; }],
+  ["Silueta brillante", () => { const m = L("g_seg", {}); return [m, L("isf", { code: EX("Contorno de silueta"), g: m.id }), L("grade", { con: 0.12 })]; }],
   ["Sorting de profundidad", () => { const d = L("g_depth", { lo: 0.15, hi: 0.85, gamma: 1.2 }); return [d, L("pixelsort", { ang: 90, span: "thr", lo: 0, hi: 0.45, g: d.id, gUse: "both", anim: "breath", aspeed: 0.25, aamt: 0.3 }), L("grade", { con: 0.18, sat: -0.15, fade: 0.1 }), L("grain", { amt: 0.25 })]; }],
   ["Glitch fantasma", () => { const g = L("glitch", { amt: 0.8, block: 0.05, shift: 0.6, speed: 6 }, { out: "guide", name: "Glitch invisible" }); return [g, L("pixelsort", { ang: 0, span: "thr", lo: 0.45, hi: 1, len: 0.35, g: g.id, gUse: "cuts", anim: "drift", aspeed: 0.3 }), L("grade", { con: 0.2, sat: -0.3, temp: -0.1 }), L("dispersion", { amt: 0.25 }), L("grain", { amt: 0.3 })]; }],
   ["Óptica vintage", () => [L("grade", { temp: 0.15, con: -0.08, fade: 0.25, sat: -0.1 }), L("dispersion", { amt: 0.35, center: 0.35 }), L("flare", { amt: 0.7, ghosts: 5, streak: 0.3 }), L("halation", { amt: 0.55 }), L("glow", { mode: "mist", amt: 0.35 }), L("vignette", { amt: 0.35, round: 0.9 }), L("grain", { amt: 0.35, size: 1.8, chroma: 0.25 })]],
