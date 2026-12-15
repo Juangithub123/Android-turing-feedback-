@@ -234,6 +234,23 @@ Capas `slitscan`, `tdisp` (tiempo por guía), `onlymove` (solo lo que se mueve),
 - **Un look:** una función más en `LOOKS`.
 - **Compatibilidad:** `normalizeLayer` completa parámetros nuevos al leer pilas guardadas; si cambia el significado de un valor, migrarlo ahí.
 
+### Pixel sorting en la GPU (`gpusort.js`)
+- Mismos parámetros que la versión de CPU (`cpu.js`). Cada línea de la imagen en la dirección del ordenamiento es una fila de una textura de datos de 32 bits (`rgba32f`/`rg32f`, hace falta `EXT_color_buffer_float`).
+- `ps_prep` arma cada elemento (color empaquetado en un float, clave, comienzo de tramo); `ps_scan` propaga el comienzo del tramo (máximo acumulado, log2 N pasadas); `ps_key` arma la clave "comienzo del tramo · 1024 + clave", así un único ordenamiento bitonic de la fila entera (`ps_bit`, log2 N·(log2 N+1)/2 pasadas: 66 para 2048 px) deja cada tramo ordenado; `ps_out` vuelve a la imagen. Nada pasa por la CPU.
+- Diferencia con la CPU: la variación del largo máximo es por tramo (no por pedazo). Comparado píxel por píxel con la CPU da 99,4–100 % de píxeles iguales con ángulos rectos y 98 % a 30°.
+- Animación nueva "Ir ordenando" (`anim: "grow"`): pasadas de pares e impares (`ps_oe`), que mueven cada píxel como mucho un lugar; con pocas pasadas el ordenamiento queda a medias y se ve cómo avanza. También existe en la CPU.
+- "Dónde ordenar": Auto usa lo que midió el equipo (la medición compara GPU y CPU a 540×675 y guarda `sortGpu` en el perfil); sin medición, la GPU salvo que sea por software (SwiftShader, llvmpipe), donde la CPU es más rápida.
+
+### Shaders ISF (`isf.js`, ejemplos en `isfx.js`)
+- Capa "Shader ISF": `p.code` guarda el `.fs`. La cabecera JSON da los parámetros del editor (`isfParams`: float → deslizador, long → opciones o deslizador entero, bool/event → interruptor, color → selector de color, point2D → dos deslizadores) con claves `i_<NOMBRE>`.
+- Imágenes: `inputImage` es la imagen que llega a la capa; las dos primeras imágenes extra se eligen entre las guías (parámetros `g` y `g2`), así un shader puede usar la profundidad o la máscara de segmentación. Sin guía reciben la imagen de la capa.
+- Traducción a GLSL ES 3.00: uniforms por entrada (`long` como float con `#define NOMBRE int(...)`), `gl_FragColor`/`texture2D` reemplazados, macros `IMG_PIXEL`, `IMG_NORM_PIXEL`, `IMG_THIS_PIXEL`, `IMG_SIZE`, `isf_FragNormCoord`, `TIME`, `TIMEDELTA`, `FRAMEINDEX`, `PASSINDEX`, `DATE`, `RENDERSIZE` (el de cada pasada). La cabecera queda como líneas vacías para que los errores digan la línea del archivo.
+- Pasadas: `TARGET`, `PERSISTENT` (dos texturas que se alternan; solo avanzan si hay animación o video), `FLOAT`, `WIDTH`/`HEIGHT` con expresiones (`$WIDTH/2`, `max($HEIGHT*0.25, 8.0)`, `$parámetro`) evaluadas sin `eval`.
+- Orientación: ISF tiene el origen abajo; las imágenes entran invertidas (`flipy`) y el resultado se vuelve a invertir, así el código corre tal cual. El resultado pasa por la mezcla, la opacidad y la máscara de la capa como cualquier efecto.
+- Errores de compilación: `R.layerError(id)` y el editor los muestra; la capa deja pasar la imagen.
+- No soportado: vertex shaders propios (`.vs`, `varying`), entradas de audio, `IMPORTED`, más de dos imágenes extra, más de 8 pasadas.
+- Ejemplos (los verdes del editor usan una guía): Niebla de profundidad, Foco por profundidad, Parallax 3D, Curvas de nivel, Contorno de silueta, Estela del sujeto (feedback con buffer persistente), Glitch por máscara y Caleidoscopio. Looks nuevos: Niebla de color, Foto 3D y Silueta brillante.
+
 ### Escritorio (Chrome y Firefox en una computadora)
 - Con mouse (`(hover: hover) and (pointer: fine)`) el cuerpo lleva la clase `desk`: los textos cambian "tocá" por "hacé clic en" y "teléfono" por "computadora" (un `MutationObserver` al final de `app.js`), y aparecen estados de hover y la ayuda de atajos en la pantalla inicial.
 - Atajos: espacio reproduce; ←/→ avanzan un cuadro (Shift: 1 s); O mantenida muestra el original; Ctrl+Z / Ctrl+Shift+Z (o Ctrl+Y) deshacen y rehacen; Ctrl+D duplica la capa abierta; Ctrl+O abre archivos; Esc cierra el editor de capa, el editor de punto/recorte o el resultado. En los editores: ←/→ cuadro, Shift+←/→ keyframe, espacio reproduce o detiene, +/− eligen Sumar/Restar en el recorte, la rueda hace zoom (en el recorte, alrededor del cursor).

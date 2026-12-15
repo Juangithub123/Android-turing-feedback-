@@ -4,6 +4,7 @@ import { Renderer } from "./render.js";
 import { lookStack, newLayer } from "./catalog.js";
 import { pixelSort } from "./cpu.js";
 import { encGuard, encHw } from "./media.js";
+import { gpuSort, canGpuSort } from "./gpusort.js";
 import { fetchCached, median, sleep, even } from "./util.js";
 
 const now = () => performance.now();
@@ -58,6 +59,11 @@ export async function runBench({ E, ML, getMB, hasWebCodecs, VERSION }, onp = ()
     const sp = newLayer("pixelsort").p;
     res.cpu.sort540 = await timeIt(() => { pixelSort(new Uint8ClampedArray(px), 540, 675, sp, null, 0); }, 3);
     res.cpu.sort540ang = await timeIt(() => { pixelSort(new Uint8ClampedArray(px), 540, 675, { ...sp, ang: 30 }, null, 0); }, 2);
+    if (canGpuSort(E)) { await step(0.29, "Pixel sorting en GPU");
+      const s5 = E.tex(540, 675), d5 = E.tex(540, 675), tl = []; E.upload(s5, new Uint8Array(px.buffer), 540, 675);
+      const gs = o => { gpuSort(E, s5, null, d5, o, 0, (w, h, f) => { const t = E.tex(w, h, f); tl.push(t); return t; }); E.finish(); for (const t of tl.splice(0)) E.release(t); };
+      try { res.gpu.sort540 = await timeIt(() => gs(sp), 3); res.gpu.sort540ang = await timeIt(() => gs({ ...sp, ang: 30 }), 2); } catch (e) { res.gpu.sortErr = e.message; }
+      E.destroy(s5); E.destroy(d5); }
   } finally { R.reset(); E.destroy(src); E.trim(); }
 
   // ---------- IA ----------
@@ -132,7 +138,8 @@ export function benchText(r) {
   L.push(""); L.push("Capas en GPU (ms por cuadro; liviana / película / pesada):");
   for (const k of LONG) { const g = r.gpu[k]; if (g) L.push("  " + Math.round(k * 0.8) + "×" + k + ": " + f0(g.liviana) + " / " + f0(g.pelicula) + " / " + f0(g.pesada)); }
   L.push("Lectura de píxeles 1080×1350: " + f0(r.gpu.read) + " ms");
-  L.push("Pixel sorting 540×675: " + f0(r.cpu.sort540) + " ms (en ángulo: " + f0(r.cpu.sort540ang) + " ms)");
+  L.push("Pixel sorting 540×675 en CPU: " + f0(r.cpu.sort540) + " ms (en ángulo: " + f0(r.cpu.sort540ang) + " ms)");
+  L.push("Pixel sorting 540×675 en GPU: " + (r.gpu.sortErr ? "error: " + r.gpu.sortErr : r.gpu.sort540 == null ? "no disponible" : f0(r.gpu.sort540) + " ms (en ángulo: " + f0(r.gpu.sort540ang) + " ms)"));
   L.push(""); L.push("IA (crear sesión / primera / siguientes, ms):");
   const lab = { depthFast: "Profundidad rápida", depth: "Profundidad precisa", seg: "Segmentación" };
   for (const [k, v] of Object.entries(r.ml)) {
@@ -160,6 +167,8 @@ export function recommend(r) {
   for (const k of Object.keys(ep)) if (ms[k]) t.push(nm[k] + " en " + (ep[k] === "webgpu" ? "GPU" : "CPU") + " (~" + Math.round(ms[k]) + " ms).");
   if (ms.depth && ms.depthFast && ms.depth > 400 && ms.depthFast < ms.depth * 0.6) t.push("Para video conviene la profundidad rápida.");
   if (r.video && r.video.encFps) t.push("Exportar: ~" + Math.round(Math.min(r.video.encFps, 1000 / Math.max(1, (r.gpu[1280] || {}).pelicula || 30))) + " cuadros/s con un look tipo película.");
+  const sortGpu = r.gpu.sort540 != null && r.cpu.sort540 != null ? r.gpu.sort540 < r.cpu.sort540 : null;
+  if (sortGpu != null) t.push("Pixel sorting en " + (sortGpu ? "GPU" : "CPU") + " (~" + f0(sortGpu ? r.gpu.sort540 : r.cpu.sort540) + " ms a 540×675).");
   if (!r.device.coi) t.push("Recargá la página para activar la IA multinúcleo.");
-  return { autoScale, prev, ep, text: t.join(" ") };
+  return { autoScale, prev, ep, sortGpu, text: t.join(" ") };
 }

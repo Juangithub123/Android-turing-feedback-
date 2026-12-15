@@ -16,11 +16,13 @@ export class Engine extends Emitter {
     const gl = this.canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: true, powerPreference: "high-performance" });
     if (!gl) throw new Error("Este navegador no tiene WebGL2.");
     this.gl = gl; this.lost = false;
-    this.floatRT = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
+    this.f32RT = !!gl.getExtension("EXT_color_buffer_float"); // texturas de 32 bits por canal como destino (pixel sorting en la GPU)
+    this.floatRT = this.f32RT || !!gl.getExtension("EXT_color_buffer_half_float");
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     const dbg = gl.getExtension("WEBGL_debug_renderer_info");
     this.renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
     this.progs = new Map(); this.free = new Map(); this.live = new Set();
+    this.custom ||= new Map(); // programas con código propio (shaders ISF): nombre → código
     this.vao = gl.createVertexArray(); gl.bindVertexArray(this.vao);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     this.vs = this._shader(gl.VERTEX_SHADER, VS);
@@ -36,7 +38,7 @@ export class Engine extends Emitter {
   }
   prog(name) {
     let p = this.progs.get(name); if (p) return p;
-    const gl = this.gl, fs = this._shader(gl.FRAGMENT_SHADER, fxSource(name)), pr = gl.createProgram();
+    const gl = this.gl, fs = this._shader(gl.FRAGMENT_SHADER, this.custom.get(name) || fxSource(name)), pr = gl.createProgram();
     gl.attachShader(pr, this.vs); gl.attachShader(pr, fs); gl.linkProgram(pr);
     if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
     // todas las texturas que lee el programa: las que no se pasan se atan a una textura vacía, así nunca queda
@@ -45,6 +47,8 @@ export class Engine extends Emitter {
     for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(pr, i); if (u.type === gl.SAMPLER_2D || u.type === gl.SAMPLER_2D_ARRAY) samplers.push([u.name, u.type === gl.SAMPLER_2D_ARRAY]); }
     p = { pr, loc: new Map(), name, samplers }; this.progs.set(name, p); return p;
   }
+  // registra un programa con código propio y lo compila ya (los errores de compilación se lanzan acá)
+  define(name, src) { if (!this.custom.has(name)) this.custom.set(name, src); try { this.prog(name); } catch (e) { this.custom.delete(name); throw e; } }
   _loc(p, n) { let l = p.loc.get(n); if (l === undefined) { l = this.gl.getUniformLocation(p.pr, n); p.loc.set(n, l); } return l; }
 
   // ---------- texturas ----------
@@ -55,10 +59,13 @@ export class Engine extends Emitter {
     if (list && list.length) { const t = list.pop(); this.live.add(t); return t; }
     const gl = this.gl, t = { t: gl.createTexture(), fb: gl.createFramebuffer(), w, h, fmt, mip, key };
     gl.bindTexture(gl.TEXTURE_2D, t.t);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const f32 = fmt === "rgba32f" || fmt === "rg32f"; // datos (no imagen): sin filtrado, se leen con texelFetch
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f32 ? gl.NEAREST : mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f32 ? gl.NEAREST : gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     if (fmt === "rgba16f") gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    else if (fmt === "rgba32f") gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, null);
+    else if (fmt === "rg32f") gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, w, h, 0, gl.RG, gl.FLOAT, null);
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.t, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);

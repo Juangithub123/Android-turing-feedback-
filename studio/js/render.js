@@ -3,10 +3,13 @@
 // - Máscara: cualquier capa puede limitarse a un rango de una guía (o de su propia luz).
 // - En fotos quietas cada capa guarda su resultado (caché): al editar una capa solo se recalculan esa y las de abajo.
 // - La IA corre en segundo plano en la vista previa (se usa el último mapa) y en orden al exportar.
-import { DEFS, BLENDS, INKS } from "./catalog.js";
+import { DEFS, BLENDS, INKS, paramsOf } from "./catalog.js";
 import { hex3, clamp, now } from "./util.js";
 const hexOf = k => (INKS.find(i => i[0] === k) || INKS[1])[2];
 const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+import { gpuSort, autoGpu } from "./gpusort.js";
+import { parseISF, isfSource, isfUniforms, passSize } from "./isf.js";
+const dateVec = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()]; };
 import { pixelSort, detectBlobs, drawBlobs, newBlobState, drawHud } from "./cpu.js";
 import * as ML from "./ml.js";
 import { segFrame, cutout } from "./objects.js";
@@ -34,11 +37,12 @@ function wave(s, x) {
 }
 export function evalParams(L, t, animating) {
   const p = { ...L.p };
-  if (animating && L.anim) for (const k in L.anim) { const a = L.anim[k], d = PDEF[L.type][k]; if (!a || !d || d.t !== "r") continue;
+  if (animating && L.anim) for (const k in L.anim) { const a = L.anim[k], d = PDEF[L.type][k] || (L.type === "isf" ? paramsOf(L).find(x => x.k === k) : null); if (!a || !d || d.t !== "r") continue;
     p[k] = clamp(p[k] + wave(a.s, t * a.f + a.p) * a.a * (d.max - d.min) * 0.5, d.min, d.max); }
   return p;
 }
-export const isAnimated = L => L.on && ((L.anim && Object.keys(L.anim).length > 0) || DEFS[L.type].time || (L.type === "pixelsort" && L.p.anim !== "none") || (L.type === "g_grad" && L.p.noise > 0 && L.p.nspeed > 0) || ((L.type === "depthfx" || L.type === "lightfx") && L.p.speed > 0));
+const isfAnimated = L => { const sh = parseISF(L.p.code); return sh.ok && (sh.uses.time || sh.uses.persist); };
+export const isAnimated = L => L.on && ((L.anim && Object.keys(L.anim).length > 0) || DEFS[L.type].time || (L.type === "pixelsort" && L.p.anim !== "none") || (L.type === "isf" && isfAnimated(L)) || (L.type === "g_grad" && L.p.noise > 0 && L.p.nspeed > 0) || ((L.type === "depthfx" || L.type === "lightfx") && L.p.speed > 0));
 function uniformsFor(L, p) {
   const u = {};
   for (const d of DEFS[L.type].params) { if (!d.k || d.t === "x" || d.t === "g" || d.t === "h") continue; const v = p[d.k];
@@ -173,6 +177,7 @@ export class Renderer {
       case "g_depth": return this._depth(L, p, cur, out, f, st, u);
       case "g_seg": return this._seg(L, p, cur, out, f, st, u);
       case "pixelsort": {
+        if (p.eng === "gpu" || (p.eng !== "cpu" && autoGpu(E))) { const ft = this._tmp(W, H); if (gpuSort(E, cur, guide, ft, p, f.t, (w, h, fmt) => this._tmp(w, h, fmt))) { E.pass("over", out, u, { ...s, uA: ft }); return; } }
         const k = +p.res || 1, w = Math.max(8, Math.round(W * k)), h = Math.max(8, Math.round(H * k));
         const img = E.readScaled(cur, w, h), gd = guide ? E.readScaled(guide, w, h) : null;
         const res = pixelSort(img, w, h, p, gd, f.t);
@@ -194,6 +199,7 @@ export class Renderer {
         const tk = this._tick(st, f), r = this._ring(st, "ring", W, H, p.dur, f.fps || 30, RING_BUDGET);
         E.pass(L.type, out, { ...u, ...this._ringU(r, tk.t), uHasGuide: guide ? 1 : 0 }, { ...s, uRing: r, uGuide: guide || cur });
         if (tk.isNew) this._push(r, cur, tk.t); return; }
+      case "isf": return this._isf(L, p, cur, out, f, st, u, s, guide, p.g2 && guides.get(p.g2));
       case "onlymove": return this._onlymove(L, p, cur, out, f, st, u, s);
       case "trails": return this._trails(L, p, cur, out, f, st, u, s);
       case "depthfx": {
@@ -238,6 +244,41 @@ export class Renderer {
     if (s.fresh) s.init = true; else if (isNew) { const a = s.prev; s.prev = s.cur; s.cur = a; s.init = false; } s.fresh = false;
     this.E.pass(name, s.cur, { ...u, uFirst: s.init ? 1 : 0 }, { ...samp, uB: s.prev }); return s.cur;
   }
+  // shader ISF: cada pasada con su destino (los PERSISTENT duran entre cuadros, en dos texturas que se alternan);
+  // las imágenes entran invertidas (ISF tiene el origen abajo) y el resultado se vuelve a invertir antes de mezclar
+  _isf(L, p, cur, out, f, st, u, s, g1, g2) {
+    const E = this.E, W = out.w, H = out.h, sh = parseISF(p.code);
+    const fail = msg => { st.isfErr = msg; E.pass("copy", out, {}, { uIn: cur }); };
+    if (!sh.ok) return fail(sh.err);
+    const prog = "isf:" + sh.id;
+    if (st.isfProg !== prog) { try { E.define(prog, isfSource(sh)); st.isfProg = prog; st.isfErr = null; } catch (e) { st.isfProg = null; return fail(String(e.message || e).replace(/ERROR: 0:/g, "línea ").trim()); } }
+    const flip = t => { const d = this._tmp(t.w, t.h); E.pass("flipy", d, {}, { uIn: t }); return d; };
+    const samp = {}, base = flip(cur); samp.inputImage = base;
+    for (const im of sh.images) { const g = im.slot === "g" ? g1 : im.slot === "g2" ? g2 : null; samp[im.NAME] = g ? flip(g) : base; }
+    const vars = {}; for (const i of sh.inputs) if (i.TYPE === "float" || i.TYPE === "long") vars[i.NAME] = +p["i_" + i.NAME] || 0;
+    const uni = { ...isfUniforms(sh, p, W, H), TIME: f.t || 0, TIMEDELTA: 1 / (f.fps || 30), _isf_frame: f.frame || 0, DATE: dateVec() };
+    const keep = !!(f.animating || f.isVideo || f.live), written = {};
+    let final = null;
+    sh.passes.forEach((ps, i) => {
+      const last = i === sh.passes.length - 1, w = passSize(ps.WIDTH, W, H, vars, W), h = passSize(ps.HEIGHT, W, H, vars, H), fmt = ps.FLOAT ? "rgba16f" : "rgba8";
+      let tgt;
+      if (ps.TARGET && ps.PERSISTENT) {
+        const a = "isf_" + ps.TARGET + "_a", b = "isf_" + ps.TARGET + "_b";
+        for (const k of [a, b]) if (st[k] && (st[k].w !== w || st[k].h !== h || st[k].fmt !== (fmt === "rgba16f" && E.floatRT ? fmt : "rgba8"))) { E.destroy(st[k]); st[k] = null; }
+        for (const k of [a, b]) if (!st[k]) { st[k] = E.tex(w, h, fmt); E.live.delete(st[k]); E.pass("solid", st[k], { uC: [0, 0, 0, 0] }); }
+        samp[ps.TARGET] = st[a]; tgt = st[b];
+        written[ps.TARGET] = () => { if (keep) { const t = st[a]; st[a] = st[b]; st[b] = t; } };
+      } else if (ps.TARGET) tgt = this._tmp(w, h, fmt);
+      else tgt = this._tmp(W, H);
+      E.pass(prog, tgt, { ...uni, RENDERSIZE: [tgt.w, tgt.h], _isf_pass: i }, samp);
+      if (ps.TARGET) samp[ps.TARGET] = tgt;
+      if (last) final = tgt;
+    });
+    for (const k in written) written[k]();
+    const res = this._tmp(W, H); E.pass("flipy", res, {}, { uIn: final });
+    E.pass("over", out, u, { ...s, uA: res });
+  }
+  layerError(id) { const st = this.st.get(id); return st && st.isfErr || null; }
   _onlymove(L, p, cur, out, f, st, u, s) {
     const E = this.E, { W, H } = f, tk = this._tick(st, f), q = Math.min(1, 480 / Math.max(W, H)), lw = Math.max(8, Math.round(W * q)), lh = Math.max(8, Math.round(H * q));
     const useBg = p.ref !== "ago", span = p.hole && !useBg ? Math.max(2.5, p.cmp * 3) : p.cmp, wantBg = useBg || p.bg === "still";
