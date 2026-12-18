@@ -213,6 +213,7 @@ input[type=color].colorin::-webkit-color-swatch-wrapper{padding:0}input[type=col
 .zoomctl .pill.zl{font-size:10px;font-variant-numeric:tabular-nums}
 .zoomctl .pill.zf{font-size:10px}
 .zoomctl .pill:disabled{opacity:.4;cursor:default}
+.zoomctl .pill.zr.need{background:var(--accent);color:#111;opacity:1}
 .stage.zoomed{cursor:move}
 .zoomctl .pill.fsonly{font-size:14px}
 body.editing .zoomctl{display:none!important}
@@ -280,6 +281,7 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
     <button class="pill" id="zIn" aria-label="Acercar" title="Acercar (+ o la ruedita)">＋</button>
     <button class="pill zl" id="zLabel" aria-label="Multiplicador de zoom: tocá para 2×, 4×, 8×" title="Multiplicador: tocá para pasar a 2×, 4×, 8×">1.0×</button>
     <button class="pill" id="zOut" aria-label="Alejar" title="Alejar (−)">－</button>
+    <button class="pill zf zr" id="zRes" aria-label="Afinar: volver a dibujar con más resolución" hidden>Afinar</button>
     <button class="pill zf" id="zFit" aria-label="Ajustar a la pantalla" title="Ajustar a la pantalla (0)">Fit</button>
     <button class="pill fsonly" id="fsRot" aria-label="Girar la pantalla" title="Girar la pantalla" hidden>⟳</button>
     <button class="pill" id="fsBtn" aria-label="Pantalla completa" title="Pantalla completa (F)">⛶</button>
@@ -428,6 +430,8 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
   <div class="panel" id="panel-settings" role="tabpanel" hidden>
     <div class="row"><div class="lab">Calidad de la vista previa</div><div class="chips" id="qualChips"></div>
       <p class="note">Auto baja la resolución si el teléfono no llega y la sube cuando sobra. La exportación siempre es en calidad final.</p></div>
+    <div class="row"><div class="lab">Resolución al hacer zoom</div><div class="chips" id="zresChips"></div>
+      <p class="note" id="zresNote"></p></div>
     <div class="row"><div class="lab">Motor de la IA</div><div class="chips" id="epChips"></div>
       <p class="note" id="epNote">—</p></div>
     <div class="sec">Este teléfono</div>

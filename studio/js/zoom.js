@@ -5,7 +5,7 @@
 import { clamp } from "./util.js";
 
 export const ZMIN = 1, ZMAX = 10, PRESETS = [1, 2, 4, 8];
-export const view = { z: 1, tx: 0, ty: 0, res: 1, pinching: false };
+export const view = { z: 1, tx: 0, ty: 0, res: 1, pinching: false, auto: false };
 let stage, canvas, onRes = () => { }, ui = {}, resT = 0;
 
 const rect = () => stage.getBoundingClientRect();
@@ -23,8 +23,18 @@ function apply() {
   canvas.style.willChange = idle ? "" : "transform";
   if (ui.label) { ui.label.textContent = (view.z < 10 ? view.z.toFixed(1) : Math.round(view.z)) + "×"; ui.fit.disabled = idle; ui.out.disabled = view.z <= ZMIN + 1e-3; ui.in.disabled = view.z >= ZMAX - 1e-3; }
   stage.classList.toggle("zoomed", !idle);
-  clearTimeout(resT); resT = setTimeout(() => { const r = resFor(view.z); if (r !== view.res) { view.res = r; onRes(); } }, 280);
+  clearTimeout(resT); if (view.auto) resT = setTimeout(() => { const r = resFor(view.z); if (r !== view.res) { view.res = r; onRes(); resUI(); } }, 280);
+  resUI();
 }
+// botón "Afinar": se ve solo cuando la resolución no es automática, y se marca cuando el zoom pide más (o menos) píxeles que los dibujados
+function resUI() {
+  if (!ui.res) return; const need = resFor(view.z) !== view.res; ui.res.hidden = view.auto || (!need && view.z <= 1.001); ui.res.classList.toggle("need", need); ui.res.disabled = !need;
+  ui.res.title = need ? "Volver a dibujar la vista con la resolución que pide este zoom (una vez)" : "La vista ya está dibujada para este zoom";
+}
+export const needsRefine = () => resFor(view.z) !== view.res;
+// dibuja una vez más la vista con los píxeles que pide el zoom actual (o con menos si se alejó)
+export function refine() { const r = resFor(view.z); if (r !== view.res) { view.res = r; onRes(); } resUI(); }
+export function setAuto(on) { view.auto = !!on; apply(); }
 export const zoomed = () => view.z > 1.001;
 // factor sobre el zoom actual, alrededor de un punto (coordenadas de pantalla; sin punto, el centro)
 export function zoomAt(f, cx, cy) {
@@ -34,7 +44,7 @@ export function zoomAt(f, cx, cy) {
 }
 export function zoomTo(z, cx, cy) { zoomAt(z / view.z, cx, cy); }
 export function panBy(dx, dy) { view.tx += dx; view.ty += dy; apply(); }
-export function fit() { view.z = 1; view.tx = view.ty = 0; apply(); }
+export function fit() { view.z = 1; view.tx = view.ty = 0; if (view.res !== 1) { view.res = 1; onRes(); } apply(); }
 // el rótulo con el multiplicador pasa por 1×, 2×, 4×, 8×
 export function nextPreset() { const n = PRESETS.find(p => p > view.z + 0.05); zoomTo(n || 1); }
 
@@ -47,7 +57,8 @@ export function pinchEnd() { last = null; view.pinching = false; }
 
 export function initZoom(o) {
   stage = o.stage; canvas = o.canvas; onRes = o.onRes || onRes;
-  ui = { in: o.zin, out: o.zout, fit: o.fit, label: o.label };
+  ui = { in: o.zin, out: o.zout, fit: o.fit, label: o.label, res: o.res };
+  if (ui.res) ui.res.addEventListener("click", refine);
   ui.in.addEventListener("click", () => zoomAt(1.5));
   ui.out.addEventListener("click", () => zoomAt(1 / 1.5));
   ui.fit.addEventListener("click", fit);

@@ -17,7 +17,7 @@ import "./touchui.js";
 import { fmtDate, fmtGps } from "./cpu.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "2.7.0";
+export const VERSION = "2.8.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -31,7 +31,7 @@ E.on("restored", () => { srcTex = null; srcKey = null; dirty = true; looksDirty 
 
 // ---------- estado ----------
 const saved = store.get(STATE_KEY, null);
-const G = Object.assign({ fmt: "4:5", size: 1080, fps: 30, prev: "auto", pdur: 6, ep: "auto" }, saved && saved.G);
+const G = Object.assign({ fmt: "4:5", size: 1080, fps: 30, prev: "auto", pdur: 6, ep: "auto", zres: "ask" }, saved && saved.G);
 ML.settings.ep = G.ep;
 let stack = (saved && saved.stack ? saved.stack.map(normalizeLayer).filter(Boolean) : null) || lookStack("Tibio");
 let lookName = saved ? saved.lookName || "" : "Tibio";
@@ -243,7 +243,7 @@ stageEl.addEventListener("wheel", e => {
   const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
   Z.zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX, e.clientY);
 }, { passive: false });
-Z.initZoom({ stage: stageEl, canvas: E.canvas, zin: $("zIn"), zout: $("zOut"), fit: $("zFit"), label: $("zLabel"), onRes: () => { dirty = true; } });
+Z.view.auto = G.zres === "auto"; Z.initZoom({ stage: stageEl, canvas: E.canvas, zin: $("zIn"), zout: $("zOut"), fit: $("zFit"), label: $("zLabel"), res: $("zRes"), onRes: () => { dirty = true; } });
 // ---------- pantalla completa: la imagen ocupa todo, un toque la limpia de controles y otro los trae de vuelta ----------
 let fsOn = false;
 const de = document.documentElement;
@@ -899,6 +899,8 @@ function syncUI() {
   chipRow($("sizeChips"), [[1080, "Instagram (1080)"], [2160, "Alta (2160)"]], () => G.size, v => G.size = +v);
   chipRow($("fpsChips"), [[24, "24"], [30, "30"], [60, "60"]], () => G.fps, v => G.fps = +v);
   chipRow($("qualChips"), [["auto", "Auto"], ["fast", "Rápida"], ["normal", "Normal"], ["max", "Máxima"]], () => G.prev, v => G.prev = v);
+  chipRow($("zresChips"), [["ask", "Fija (botón Afinar)"], ["auto", "Automática"]], () => G.zres, v => { G.zres = v; Z.setAuto(v === "auto"); });
+  $("zresNote").innerHTML = G.zres === "auto" ? "Al ampliar, la vista se vuelve a dibujar sola con más píxeles (puede trabar el teléfono con efectos pesados)." : "Al hacer zoom la vista no cambia de resolución, así que se mueve fluida (se ve más pixelada). Cuando quieras nitidez tocá <em>Afinar</em>: dibuja una vez con la resolución del zoom actual. <em>Fit</em> vuelve a la resolución normal.";
   chipRow($("epChips"), [["auto", "Auto"], ["webgpu", "GPU (WebGPU)"], ["wasm", "CPU"]], () => G.ep, v => { G.ep = ML.settings.ep = v; ML.resetModels(); R.reset(); });
   $("epNote").textContent = "Auto usa la GPU si el navegador tiene WebGPU y vuelve a la CPU si falla. Perfil guardado: " + JSON.stringify(ML.profile().ep || {});
   $("photoAnimRow").hidden = !anim; syncPdur();
