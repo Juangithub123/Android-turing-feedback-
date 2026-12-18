@@ -132,7 +132,9 @@ export function depthInputSize(key, w, h, res = 266) {
   return w >= h ? [q(res), q(res * h / w)] : [q(res * w / h), q(res)];
 }
 // rgba: RGBA de w×h ya escalado al tamaño de entrada. Devuelve profundidad relativa inversa (más alto = más cerca) y percentiles.
+export const calls = { depth: 0, seg: 0 }; // cuántas veces corrió la IA (para probar la caché)
 export async function depthRaw(key, rgba, w, h) {
+  calls.depth++;
   const m = model(key); await m.load(); const ort = m.ort;
   const A = w * h, inp = new Float32Array(3 * A), mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
   for (let i = 0, j = 0; i < A; i++, j += 4) for (let c = 0; c < 3; c++) inp[c * A + i] = (rgba[j + c] / 255 - mean[c]) / std[c];
@@ -145,6 +147,7 @@ export async function depthRaw(key, rgba, w, h) {
 // ---------- segmentación ----------
 // rgba: S×S con la imagen en letterbox (gris 114 alrededor). Devuelve detecciones (en píxeles de S) y la máscara combinada
 export async function segment(rgba, S, { conf = 0.35, target = "person", maxDet = 12 } = {}) {
+  calls.seg++;
   const m = model("seg"); await m.load(); const ort = m.ort;
   const A = S * S, inp = new Float32Array(3 * A);
   for (let i = 0, j = 0; i < A; i++, j += 4) { inp[i] = rgba[j] / 255; inp[i + A] = rgba[j + 1] / 255; inp[i + 2 * A] = rgba[j + 2] / 255; }
