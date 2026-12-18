@@ -12,10 +12,12 @@ import * as ED from "./editor.js";
 import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./objects.js";
 import { cutMaskAt } from "./cutout.js";
 import { sortPref } from "./gpusort.js";
+import * as Z from "./zoom.js";
+import "./touchui.js";
 import { fmtDate, fmtGps } from "./cpu.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "2.5.0";
+export const VERSION = "2.6.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -105,7 +107,7 @@ async function select(i) {
   const prev = items[cur]; if (prev && prev !== items[i] && prev.bitmap && !busy) { prev.bitmap.close(); prev.bitmap = null; }
   const it = items[i]; cur = -1; video.pause();
   try { await openItem(it); } catch (e) { toast(e.message, 5000); return; }
-  cur = i; srcKey = null; R.reset(); photoT0 = now();
+  cur = i; srcKey = null; R.reset(); photoT0 = now(); Z.fit();
   if (!it.thumb) makeThumb(it);
   $("empty").hidden = true; $("expBtn").disabled = false;
   $("sub").textContent = (it.kind === "img" ? "Foto" : "Video") + " · " + (i + 1) + " de " + items.length + " · " + it.w + "×" + it.h + (it.kind === "vid" ? " · " + fmtS(it.dur) : "");
@@ -133,7 +135,7 @@ let lastLoadFrame = 0, photoPlay = true, photoT0 = now(), viewGuide = null, last
 const hasAnim = () => stack.some(isAnimated);
 function previewDims(it) {
   const [W, H] = outSize(it, G.fmt, G.size), st = $("stage"), dpr = Math.min(2, devicePixelRatio || 1), screenLong = Math.max(st.clientWidth, st.clientHeight) * dpr;
-  const q = G.prev, base = Math.min(1280, screenLong);
+  const q = G.prev, zr = Z.view.res, base = Math.min(1280 * zr, screenLong * zr); // al ampliar con el zoom se dibuja con más píxeles
   const lim = q === "fast" ? Math.min(480, base * 0.55) : q === "max" ? Math.max(W, H) : q === "normal" ? base : Math.max(240, base * autoScale);
   const k = Math.min(1, lim / Math.max(W, H)); return [even(W * k), even(H * k)];
 }
@@ -202,14 +204,23 @@ function changed(rebuild) { persist(); dirty = true; looksDirty = true; if (rebu
 // ---------- interacción con la imagen: mantener = original; arrastrar = encuadre; tocar = play o elegir punto/color ----------
 let ptr = null, picking = false;
 const stageEl = $("stage");
-stageEl.addEventListener("pointerdown", e => { const it = item(); if (!it || e.target.closest(".empty,.camui,.stagebar,button")) return;
+const pts = new Map(); // dedos o punteros apoyados en la imagen (para pellizcar)
+stageEl.addEventListener("pointerdown", e => { const it = item(); if (!it || e.target.closest(".empty,.camui,.stagebar,.zoomctl,button")) return;
   if (ED.editMode) { ED.edDown(e); return; }
-  ptr = { x: e.clientX, y: e.clientY, moved: false, t: setTimeout(() => { if (ptr && !ptr.moved && !picking) { showOrig = true; $("badge").hidden = false; dirty = true; } }, 200) };
-  stageEl.setPointerCapture(e.pointerId); });
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); stageEl.setPointerCapture(e.pointerId);
+  if (pts.size === 2) { // pellizco: se cancela mantener apretado y arrastrar
+    if (ptr) { clearTimeout(ptr.t); ptr.moved = true; }
+    if (showOrig) { showOrig = false; $("badge").hidden = true; dirty = true; }
+    Z.pinchStart([...pts.values()]); return; }
+  if (pts.size > 2) return;
+  ptr = { x: e.clientX, y: e.clientY, moved: false, t: setTimeout(() => { if (ptr && !ptr.moved && !picking) { showOrig = true; $("badge").hidden = false; dirty = true; } }, 200) }; });
 stageEl.addEventListener("pointermove", e => {
   if (ED.editMode) { ED.edMove(e); return; }
+  if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (Z.view.pinching) { if (pts.size >= 2) Z.pinchMove([...pts.values()].slice(0, 2)); return; }
   const it = item(); if (!ptr || !it || picking || it.kind === "cam") return; const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
   if (!ptr.moved && Math.hypot(dx, dy) < 6) return; ptr.moved = true; clearTimeout(ptr.t);
+  if (Z.zoomed()) { Z.panBy(e.clientX - ptr.x, e.clientY - ptr.y); ptr.x = e.clientX; ptr.y = e.clientY; return; } // con zoom, arrastrar recorre la vista
   const r = cropRect(it, G.fmt), k = Math.min(E.canvas.clientWidth / E.canvas.width, E.canvas.clientHeight / E.canvas.height) * E.canvas.width / r.sw;
   const fx = it.w - r.sw, fy = it.h - r.sh;
   if (fx > 0.5) it.crop.x = clamp(it.crop.x - dx / k / fx, 0, 1); if (fy > 0.5) it.crop.y = clamp(it.crop.y - dy / k / fy, 0, 1);
@@ -217,11 +228,20 @@ stageEl.addEventListener("pointermove", e => {
 });
 ["pointerup", "pointercancel"].forEach(n => stageEl.addEventListener(n, e => {
   if (ED.editMode) { ED.edUp(e, n === "pointerup"); return; }
+  const wasPinch = Z.view.pinching; pts.delete(e.pointerId);
+  if (wasPinch) { if (pts.size < 2) { Z.pinchEnd(); ptr = null; } return; } // el dedo que queda no mueve nada hasta que se levante
   if (!ptr) return; clearTimeout(ptr.t); const it = item();
   if (picking && n === "pointerup" && !ptr.moved && it) { ptr = null; showOrig = false; $("badge").hidden = true; pickAt(e); return; }
   if (!ptr.moved && !showOrig && it && it.kind === "vid") togglePlay();
   else if (!ptr.moved && !showOrig && it && it.kind === "img" && hasAnim()) { photoPlay = !photoPlay; photoT0 = now(); syncUI(); }
   if (showOrig) { showOrig = false; $("badge").hidden = true; dirty = true; } if (ptr.moved) looksDirty = true; ptr = null; }));
+// ruedita (o pellizco del trackpad): zoom alrededor del cursor
+stageEl.addEventListener("wheel", e => {
+  if (ED.editMode || !item() || e.target.closest(".empty,.camui")) return; e.preventDefault();
+  const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+  Z.zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX, e.clientY);
+}, { passive: false });
+Z.initZoom({ stage: stageEl, canvas: E.canvas, zin: $("zIn"), zout: $("zOut"), fit: $("zFit"), label: $("zLabel"), onRes: () => { dirty = true; } });
 function hint(txt, ms = 3000) { const h = $("hint"); h.textContent = txt; h.classList.remove("off"); clearTimeout(hint.t); if (ms) hint.t = setTimeout(() => h.classList.add("off"), ms); }
 // coordenadas del toque en la imagen (salida) y en el original
 function tapCoords(e) {
@@ -915,6 +935,9 @@ window.addEventListener("keydown", e => {
     else if (k === " ") ok = press("playBtn");
     else if (k === "ArrowLeft" || k === "ArrowRight") ok = stepVideo((k === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 1 / (G.fps || 30)));
     else if (k === "o") { if (!e.repeat) setOrig(true); ok = true; }
+    else if (k === "+" || k === "=") { Z.zoomAt(1.25); ok = true; }
+    else if (k === "-") { Z.zoomAt(0.8); ok = true; }
+    else if (k === "0") { Z.fit(); ok = true; }
   }
   if (ok) { e.preventDefault(); if (k === " " && document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); }
 });

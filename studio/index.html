@@ -92,6 +92,22 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 input[type=range].hue::-webkit-slider-runnable-track{height:6px;background:linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
 input[type=range].hue::-webkit-slider-thumb{margin-top:-8px}
 input[type=range].hue::-moz-range-track{height:6px;background:linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
+/* Pantalla táctil: los deslizadores solo se mueven agarrando la perilla (la zona agarrable es de 36 px). Tocar o arrastrar
+   en cualquier otro lado, incluida la pista, recorre el panel, así al hacer scroll no se cambia un parámetro sin querer. */
+body.coarse input[type=range]:not(.free){pointer-events:none;height:36px}
+body.coarse input[type=range]:not(.free)::-webkit-slider-thumb{pointer-events:auto;width:36px;height:36px;border:7px solid transparent;background:var(--fg);background-clip:content-box;margin-top:-16.5px;box-sizing:border-box}
+body.coarse input[type=range]:not(.free)::-moz-range-thumb{pointer-events:auto;width:22px;height:22px;border:7px solid transparent;background:var(--fg);background-clip:content-box;box-sizing:content-box}
+body.coarse input[type=range].hue:not(.free)::-webkit-slider-thumb{margin-top:-15px}
+body.coarse input[type=range]:focus-visible{outline:none}
+/* barra de scroll visible y arrastrable (el scroll de los paneles en el teléfono casi no muestra nada) */
+.sheet{position:relative}
+.sbar{position:absolute;right:0;width:18px;display:none;touch-action:none;z-index:5;user-select:none;-webkit-user-select:none}
+body.coarse .sbar.on{display:block}
+.sbar::before{content:"";position:absolute;right:3px;top:4px;bottom:4px;width:4px;border-radius:2px;background:rgba(232,226,210,.1)}
+.sbar i{position:absolute;right:1px;width:8px;border-radius:4px;background:rgba(255,181,71,.55);min-height:36px;transition:background .15s}
+.sbar.drag i{background:var(--accent)}
+body.coarse .panel{padding-right:20px;scrollbar-width:none}
+body.coarse .panel::-webkit-scrollbar{display:none}
 input[type=text]{appearance:none;width:100%;background:rgba(232,226,210,.06);border:1px solid var(--line);border-radius:8px;color:var(--fg);font:400 12px/1.2 var(--mono);padding:10px 11px;user-select:text;-webkit-user-select:text}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{appearance:none;border:1px solid var(--line);background:transparent;font:400 11px/1 var(--mono);padding:9px 11px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
@@ -155,7 +171,7 @@ input[type=text]{appearance:none;width:100%;background:rgba(232,226,210,.06);bor
 
 /* editor de punto y objetos */
 .stage canvas.edview{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;touch-action:none}
-body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hint,body.editing .stagebar,body.editing .stage canvas.view{display:none!important}
+body.editing .tabs,body.editing .strip,body.editing .top .ibtn,body.editing .hint,body.editing .stagebar,body.editing .zoomctl,body.editing .stage canvas.view{display:none!important}
 .panel.edit{height:min(46vh,380px);gap:10px}
 .edit-h{display:flex;align-items:center;gap:8px}
 .edit-h b{flex:1;font-family:var(--display);font-weight:800;font-size:17px}
@@ -192,6 +208,13 @@ pre.bench{white-space:pre-wrap;font:400 10px/1.5 var(--mono);background:rgba(232
 .isfcode .act{align-self:flex-start}
 input[type=color].colorin{appearance:none;-webkit-appearance:none;width:100%;height:34px;border:1px solid var(--line);border-radius:8px;background:none;padding:2px;cursor:pointer}
 input[type=color].colorin::-webkit-color-swatch-wrapper{padding:0}input[type=color].colorin::-webkit-color-swatch{border:0;border-radius:6px}input[type=color].colorin::-moz-color-swatch{border:0;border-radius:6px}
+.zoomctl{position:absolute;right:8px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:4px;z-index:2}
+.zoomctl .pill{height:34px;min-width:34px;padding:0 6px;justify-content:center;font-size:14px;background:rgba(7,8,10,.72)}
+.zoomctl .pill.zl{font-size:10px;font-variant-numeric:tabular-nums}
+.zoomctl .pill.zf{font-size:10px}
+.zoomctl .pill:disabled{opacity:.4;cursor:default}
+.stage.zoomed{cursor:move}
+body.editing .zoomctl{display:none!important}
 .desk-only{display:none}
 body.desk .desk-only{display:block}
 .empty p.keys{font-size:10px;max-width:60ch;opacity:.85}
@@ -234,6 +257,12 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
     <button class="recbtn" id="camRec" aria-label="Grabar video"><i></i></button>
     <button class="ibtn" id="camExit" aria-label="Salir de la cámara">✕</button>
   </div>
+  <div class="zoomctl" id="zoomctl" role="group" aria-label="Zoom de la vista">
+    <button class="pill" id="zIn" aria-label="Acercar" title="Acercar (+ o la ruedita)">＋</button>
+    <button class="pill zl" id="zLabel" aria-label="Multiplicador de zoom: tocá para 2×, 4×, 8×" title="Multiplicador: tocá para pasar a 2×, 4×, 8×">1.0×</button>
+    <button class="pill" id="zOut" aria-label="Alejar" title="Alejar (−)">－</button>
+    <button class="pill zf" id="zFit" aria-label="Ajustar a la pantalla" title="Ajustar a la pantalla (0)">Fit</button>
+  </div>
   <div class="stagebar">
     <button class="pill" id="playBtn" hidden aria-label="Reproducir o pausar">❚❚</button>
     <button class="pill" id="qualBtn" aria-label="Calidad de la vista previa">Vista: auto</button>
@@ -242,7 +271,7 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
   <section class="empty" id="empty">
     <h1>Turing<br><span>Studio</span></h1>
     <p>Abrí fotos y videos (o compartilos desde la galería), o usá la cámara en vivo. Apilá capas de efectos, reordenalas y exportá para Instagram. Todo se procesa en tu teléfono.</p>
-    <p class="desk-only keys">También podés soltar archivos acá o pegar una imagen con Ctrl+V.<br>Espacio: reproducir · ←/→: cuadro a cuadro (Shift: 1 s) · O: ver el original · Ctrl+Z / Ctrl+Shift+Z: deshacer y rehacer · Ctrl+D: duplicar la capa abierta · Esc: cerrar</p>
+    <p class="desk-only keys">También podés soltar archivos acá o pegar una imagen con Ctrl+V.<br>Espacio: reproducir · ←/→: cuadro a cuadro (Shift: 1 s) · O: ver el original · +/−: zoom · 0: ajustar · Ctrl+Z / Ctrl+Shift+Z: deshacer y rehacer · Ctrl+D: duplicar la capa abierta · Esc: cerrar</p>
     <div class="bigs">
       <button class="big" id="emptyOpen"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-9 9"/></svg>Abrir</button>
       <button class="big" id="emptyCam"><svg viewBox="0 0 24 24"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg>Cámara</button>
@@ -293,7 +322,7 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
   </div>
 
   <div class="panel" id="panel-video" role="tabpanel" hidden>
-    <div class="row"><div class="lab">Posición <b id="posV"></b></div><input type="range" id="pos" min="0" max="1" step="0.001"></div>
+    <div class="row"><div class="lab">Posición <b id="posV"></b></div><input type="range" class="free" id="pos" min="0" max="1" step="0.001"></div>
     <div class="grid2">
       <div class="row"><div class="lab">Inicio <b id="trimAV"></b></div><input type="range" id="trimA" min="0" max="1" step="0.005"></div>
       <div class="row"><div class="lab">Fin <b id="trimBV"></b></div><input type="range" id="trimB" min="0" max="1" step="0.005"></div>
