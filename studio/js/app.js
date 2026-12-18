@@ -12,10 +12,12 @@ import * as ED from "./editor.js";
 import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./objects.js";
 import { cutMaskAt } from "./cutout.js";
 import { sortPref } from "./gpusort.js";
+import * as Z from "./zoom.js";
+import "./touchui.js";
 import { fmtDate, fmtGps } from "./cpu.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "2.5.0";
+export const VERSION = "2.9.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -29,7 +31,7 @@ E.on("restored", () => { srcTex = null; srcKey = null; dirty = true; looksDirty 
 
 // ---------- estado ----------
 const saved = store.get(STATE_KEY, null);
-const G = Object.assign({ fmt: "4:5", size: 1080, fps: 30, prev: "auto", pdur: 6, ep: "auto" }, saved && saved.G);
+const G = Object.assign({ fmt: "4:5", size: 1080, fps: 30, prev: "auto", pdur: 6, ep: "auto", zres: "ask" }, saved && saved.G);
 ML.settings.ep = G.ep;
 let stack = (saved && saved.stack ? saved.stack.map(normalizeLayer).filter(Boolean) : null) || lookStack("Tibio");
 let lookName = saved ? saved.lookName || "" : "Tibio";
@@ -105,7 +107,7 @@ async function select(i) {
   const prev = items[cur]; if (prev && prev !== items[i] && prev.bitmap && !busy) { prev.bitmap.close(); prev.bitmap = null; }
   const it = items[i]; cur = -1; video.pause();
   try { await openItem(it); } catch (e) { toast(e.message, 5000); return; }
-  cur = i; srcKey = null; R.reset(); photoT0 = now();
+  cur = i; srcKey = null; R.reset(); photoT0 = now(); Z.fit();
   if (!it.thumb) makeThumb(it);
   $("empty").hidden = true; $("expBtn").disabled = false;
   $("sub").textContent = (it.kind === "img" ? "Foto" : "Video") + " · " + (i + 1) + " de " + items.length + " · " + it.w + "×" + it.h + (it.kind === "vid" ? " · " + fmtS(it.dur) : "");
@@ -133,7 +135,7 @@ let lastLoadFrame = 0, photoPlay = true, photoT0 = now(), viewGuide = null, last
 const hasAnim = () => stack.some(isAnimated);
 function previewDims(it) {
   const [W, H] = outSize(it, G.fmt, G.size), st = $("stage"), dpr = Math.min(2, devicePixelRatio || 1), screenLong = Math.max(st.clientWidth, st.clientHeight) * dpr;
-  const q = G.prev, base = Math.min(1280, screenLong);
+  const q = G.prev, zr = Z.view.res, base = Math.min(1280 * zr, screenLong * zr); // al ampliar con el zoom se dibuja con más píxeles
   const lim = q === "fast" ? Math.min(480, base * 0.55) : q === "max" ? Math.max(W, H) : q === "normal" ? base : Math.max(240, base * autoScale);
   const k = Math.min(1, lim / Math.max(W, H)); return [even(W * k), even(H * k)];
 }
@@ -160,7 +162,7 @@ async function loop() {
     const tt = video.currentTime;
     if (!video.paused && tt >= it.trim[1] - 0.02) { video.currentTime = it.trim[0]; R.reset(); }
     if (tt !== lastVidT) { need = true; lastVidT = tt; }
-    syncPos();
+    syncPos(); syncFsSeek();
   } else if (it.kind === "cam" || (hasAnim() && photoPlay)) need = true;
   if (!need) return;
   if (ML.loadingNow() && now() - lastLoadFrame < 500) return; lastLoadFrame = now(); // mientras un modelo se prepara en la GPU, la vista previa baja a ~2 cuadros por segundo
@@ -202,14 +204,24 @@ function changed(rebuild) { persist(); dirty = true; looksDirty = true; if (rebu
 // ---------- interacción con la imagen: mantener = original; arrastrar = encuadre; tocar = play o elegir punto/color ----------
 let ptr = null, picking = false;
 const stageEl = $("stage");
-stageEl.addEventListener("pointerdown", e => { const it = item(); if (!it || e.target.closest(".empty,.camui,.stagebar,button")) return;
+const pts = new Map(); // dedos o punteros apoyados en la imagen (para pellizcar)
+stageEl.addEventListener("pointerdown", e => { const it = item(); if (!it || e.target.closest(".empty,.camui,.stagebar,.zoomctl,.fsseek,button")) return;
   if (ED.editMode) { ED.edDown(e); return; }
-  ptr = { x: e.clientX, y: e.clientY, moved: false, t: setTimeout(() => { if (ptr && !ptr.moved && !picking) { showOrig = true; $("badge").hidden = false; dirty = true; } }, 200) };
-  stageEl.setPointerCapture(e.pointerId); });
+  if (e.isPrimary) { pts.clear(); Z.pinchEnd(); } // el primer dedo: si quedó algún puntero colgado (se perdió su pointerup), se descarta
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { stageEl.setPointerCapture(e.pointerId); } catch {}
+  if (pts.size === 2) { // pellizco: se cancela mantener apretado y arrastrar
+    if (ptr) { clearTimeout(ptr.t); ptr.moved = true; }
+    if (showOrig) { showOrig = false; $("badge").hidden = true; dirty = true; }
+    Z.pinchStart([...pts.values()]); return; }
+  if (pts.size > 2) return;
+  ptr = { x: e.clientX, y: e.clientY, moved: false, t: setTimeout(() => { if (ptr && !ptr.moved && !picking) { showOrig = true; $("badge").hidden = false; dirty = true; } }, 200) }; });
 stageEl.addEventListener("pointermove", e => {
   if (ED.editMode) { ED.edMove(e); return; }
+  if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (Z.view.pinching) { if (pts.size >= 2) Z.pinchMove([...pts.values()].slice(0, 2)); return; }
   const it = item(); if (!ptr || !it || picking || it.kind === "cam") return; const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
   if (!ptr.moved && Math.hypot(dx, dy) < 6) return; ptr.moved = true; clearTimeout(ptr.t);
+  if (Z.zoomed()) { Z.panBy(e.clientX - ptr.x, e.clientY - ptr.y); ptr.x = e.clientX; ptr.y = e.clientY; return; } // con zoom, arrastrar recorre la vista
   const r = cropRect(it, G.fmt), k = Math.min(E.canvas.clientWidth / E.canvas.width, E.canvas.clientHeight / E.canvas.height) * E.canvas.width / r.sw;
   const fx = it.w - r.sw, fy = it.h - r.sh;
   if (fx > 0.5) it.crop.x = clamp(it.crop.x - dx / k / fx, 0, 1); if (fy > 0.5) it.crop.y = clamp(it.crop.y - dy / k / fy, 0, 1);
@@ -217,11 +229,48 @@ stageEl.addEventListener("pointermove", e => {
 });
 ["pointerup", "pointercancel"].forEach(n => stageEl.addEventListener(n, e => {
   if (ED.editMode) { ED.edUp(e, n === "pointerup"); return; }
+  const wasPinch = Z.view.pinching; pts.delete(e.pointerId);
+  if (wasPinch) { if (pts.size < 2) { Z.pinchEnd(); ptr = null; } return; } // el dedo que queda no mueve nada hasta que se levante
   if (!ptr) return; clearTimeout(ptr.t); const it = item();
   if (picking && n === "pointerup" && !ptr.moved && it) { ptr = null; showOrig = false; $("badge").hidden = true; pickAt(e); return; }
-  if (!ptr.moved && !showOrig && it && it.kind === "vid") togglePlay();
+  if (!ptr.moved && !showOrig && it && fsOn) document.body.classList.toggle("nui");
+  else if (!ptr.moved && !showOrig && it && it.kind === "vid") togglePlay();
   else if (!ptr.moved && !showOrig && it && it.kind === "img" && hasAnim()) { photoPlay = !photoPlay; photoT0 = now(); syncUI(); }
   if (showOrig) { showOrig = false; $("badge").hidden = true; dirty = true; } if (ptr.moved) looksDirty = true; ptr = null; }));
+// ruedita (o pellizco del trackpad): zoom alrededor del cursor
+stageEl.addEventListener("wheel", e => {
+  if (ED.editMode || !item() || e.target.closest(".empty,.camui")) return; e.preventDefault();
+  const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+  Z.zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX, e.clientY);
+}, { passive: false });
+Z.view.auto = G.zres === "auto"; Z.initZoom({ stage: stageEl, canvas: E.canvas, zin: $("zIn"), zout: $("zOut"), fit: $("zFit"), label: $("zLabel"), res: $("zRes"), onRes: () => { dirty = true; } });
+// ---------- pantalla completa: la imagen ocupa todo, un toque la limpia de controles y otro los trae de vuelta ----------
+let fsOn = false;
+const de = document.documentElement;
+function fsEnter() {
+  if (fsOn || ED.editMode || !item()) return; fsOn = true;
+  document.body.classList.add("fs"); document.body.classList.remove("nui"); $("fsBtn").textContent = "✕"; $("fsBtn").title = "Salir de pantalla completa (Esc o F)";
+  $("fsRot").hidden = !(screen.orientation && screen.orientation.lock); Z.fit(); history.pushState({ fs: 1 }, "");
+  try { const r = (de.requestFullscreen || de.webkitRequestFullscreen || (() => null)).call(de, { navigationUI: "hide" }); if (r && r.catch) r.catch(() => { }); } catch { }
+  hint("Tocá la imagen para ocultar o mostrar los controles", 3500); dirty = true; syncUI(); wake();
+}
+function fsExit() {
+  if (!fsOn) return; fsOn = false;
+  document.body.classList.remove("fs", "nui"); $("fsBtn").textContent = "⛶"; $("fsBtn").title = "Pantalla completa (F)";
+  try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); else if (document.webkitFullscreenElement) document.webkitExitFullscreen(); } catch { }
+  try { screen.orientation && screen.orientation.unlock && screen.orientation.unlock(); } catch { }
+  if (wl && !busy) { wl.release().catch(() => { }); wl = null; }
+  Z.fit(); dirty = true; syncUI();
+}
+const fsLeave = () => { if (history.state && history.state.fs) history.back(); else fsExit(); }; // el botón Atrás del teléfono también sale
+$("fsBtn").addEventListener("click", () => fsOn ? fsLeave() : fsEnter());
+window.addEventListener("popstate", () => { if (fsOn && !(history.state && history.state.fs)) fsExit(); });
+document.addEventListener("fullscreenchange", () => { if (fsOn && !document.fullscreenElement) fsLeave(); });
+document.addEventListener("webkitfullscreenchange", () => { if (fsOn && !document.webkitFullscreenElement) fsLeave(); });
+$("fsRot").addEventListener("click", async () => { try { await screen.orientation.lock(screen.orientation.type.startsWith("landscape") ? "portrait" : "landscape"); } catch { toast("Este navegador no deja girar desde acá: girá el teléfono.", 3500); } });
+new ResizeObserver(() => { dirty = true; }).observe(stageEl); // girar el teléfono o cambiar el tamaño de la ventana: se vuelve a dibujar al tamaño nuevo
+$("fsSeek").addEventListener("input", e => { const it = item(); if (!it || it.kind !== "vid") return; video.pause(); video.currentTime = +e.target.value * it.dur; paintRange(e.target); $("fsTime").textContent = fmtS(video.currentTime); R.reset(); syncUI(); });
+function syncFsSeek() { const it = item(); if (!fsOn || !it || it.kind !== "vid" || document.activeElement === $("fsSeek")) return; $("fsSeek").value = video.currentTime / it.dur; paintRange($("fsSeek")); $("fsTime").textContent = fmtS(video.currentTime); }
 function hint(txt, ms = 3000) { const h = $("hint"); h.textContent = txt; h.classList.remove("off"); clearTimeout(hint.t); if (ms) hint.t = setTimeout(() => h.classList.add("off"), ms); }
 // coordenadas del toque en la imagen (salida) y en el original
 function tapCoords(e) {
@@ -844,11 +893,14 @@ function syncUI() {
   $("camBtn").querySelector(".tx").textContent = mode === "cam" ? "Salir" : "Cámara"; $("camBtn").classList.toggle("on", mode === "cam");
   $("qualBtn").textContent = "Vista: " + QUAL[G.prev]; $("qualBtn").classList.toggle("on", G.prev !== "auto");
   const anim = it && it.kind === "img" && hasAnim();
+  $("fsSeekBox").hidden = !isVid; if (fsOn && !item()) fsExit();
   $("playBtn").hidden = !(isVid || anim); $("playBtn").textContent = (isVid ? !video.paused : photoPlay) ? "❚❚" : "▶";
   chipRow($("fmtChips"), FORMATS, () => G.fmt, v => G.fmt = v);
   chipRow($("sizeChips"), [[1080, "Instagram (1080)"], [2160, "Alta (2160)"]], () => G.size, v => G.size = +v);
   chipRow($("fpsChips"), [[24, "24"], [30, "30"], [60, "60"]], () => G.fps, v => G.fps = +v);
   chipRow($("qualChips"), [["auto", "Auto"], ["fast", "Rápida"], ["normal", "Normal"], ["max", "Máxima"]], () => G.prev, v => G.prev = v);
+  chipRow($("zresChips"), [["ask", "Fija (botón Afinar)"], ["auto", "Automática"]], () => G.zres, v => { G.zres = v; Z.setAuto(v === "auto"); });
+  $("zresNote").innerHTML = G.zres === "auto" ? "Al ampliar, la vista se vuelve a dibujar sola con más píxeles (puede trabar el teléfono con efectos pesados)." : "Al hacer zoom la vista no cambia de resolución, así que se mueve fluida (se ve más pixelada). Cuando quieras nitidez tocá <em>Afinar</em>: dibuja una vez con la resolución del zoom actual. <em>Fit</em> vuelve a la resolución normal.";
   chipRow($("epChips"), [["auto", "Auto"], ["webgpu", "GPU (WebGPU)"], ["wasm", "CPU"]], () => G.ep, v => { G.ep = ML.settings.ep = v; ML.resetModels(); R.reset(); });
   $("epNote").textContent = "Auto usa la GPU si el navegador tiene WebGPU y vuelve a la CPU si falla. Perfil guardado: " + JSON.stringify(ML.profile().ep || {});
   $("photoAnimRow").hidden = !anim; syncPdur();
@@ -910,11 +962,15 @@ window.addEventListener("keydown", e => {
     else if (mod && k === "y") ok = press("redoBtn");
     else if (mod && k === "o") { $("files").click(); ok = true; }
     else if (mod && k === "d") { const L = stack.find(l => l.id === selId); if (L) { dupLayer(L); ok = true; } }
-    else if (k === "Escape") { if (selId != null || catalogOpen) { closeEditor(); ok = true; } }
+    else if (k === "Escape") { if (fsOn) { fsLeave(); ok = true; } else if (selId != null || catalogOpen) { closeEditor(); ok = true; } }
     else if (rng || mod || e.altKey) return;
     else if (k === " ") ok = press("playBtn");
     else if (k === "ArrowLeft" || k === "ArrowRight") ok = stepVideo((k === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 1 / (G.fps || 30)));
     else if (k === "o") { if (!e.repeat) setOrig(true); ok = true; }
+    else if (k === "+" || k === "=") { Z.zoomAt(1.25); ok = true; }
+    else if (k === "-") { Z.zoomAt(0.8); ok = true; }
+    else if (k === "0") { Z.fit(); ok = true; }
+    else if (k === "f") { if (fsOn) fsLeave(); else fsEnter(); ok = true; }
   }
   if (ok) { e.preventDefault(); if (k === " " && document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); }
 });

@@ -91,14 +91,17 @@ export class Renderer {
     }
     if (f.bypass) return cur;
     // 2) capas
-    const guides = new Map(), gkeys = new Map(); let key = vkey;
+    // mkey es la misma cadena de claves pero sin el tamaño de la vista previa: la IA (profundidad y segmentación) no vuelve a correr
+    // por cambiar la resolución (zoom, Afinar, autoajuste); el mapa queda con la resolución con la que se calculó
+    const guides = new Map(), gkeys = new Map(); let key = vkey, mkey = JSON.stringify([f.srcKey, f.view, f.mirror]);
     for (const L of f.stack) {
       if (!L.on || !DEFS[L.type]) continue;
       if (DEFS[L.type].video && !isVideoish(f)) continue;
       const p = evalParams(L, f.t, f.animating);
       const refs = [L.mask && L.mask.src, p.g, p.g2].filter(x => x && x !== "none" && x !== "luma");
-      const prevKey = key;
-      key = JSON.stringify([key, L.type, L.p, L.op, L.blend, L.out, L.mask, refs.map(r => gkeys.get(r) || ""), this.asyncVer.get(L.id) || 0, isAnimated(L) && f.animating ? f.t : 0, L.type === "g_seg" && L.p.target === "pick" ? f.cutRev || 0 : 0]);
+      const prevKey = mkey;
+      const rest = [L.type, L.p, L.op, L.blend, L.out, L.mask, refs.map(r => gkeys.get(r) || ""), this.asyncVer.get(L.id) || 0, isAnimated(L) && f.animating ? f.t : 0, L.type === "g_seg" && L.p.target === "pick" ? f.cutRev || 0 : 0];
+      key = JSON.stringify([key, ...rest]); mkey = JSON.stringify([mkey, ...rest]);
       f.inKey = f.still ? hashStr(prevKey) : f.frameKey;
       const t0 = now();
       let out;
@@ -108,7 +111,7 @@ export class Renderer {
         else { out = this._cacheTex(L.id, W, H); await this._layer(L, p, cur, out, guides, f); this.cache.get(L.id).key = key; }
       } else { out = this._tmp(W, H); await this._layer(L, p, cur, out, guides, f); }
       this.times[L.id] = now() - t0;
-      if (L.out === "guide") { guides.set(L.id, out); gkeys.set(L.id, key); } else cur = out;
+      if (L.out === "guide") { guides.set(L.id, out); gkeys.set(L.id, mkey); } else cur = out;
       // cámara en vivo: la IA tarda; desde acá se sigue con el cuadro que generó el mapa, así imagen y mapa coinciden
       if (this.paired) { cur = this.paired; this.paired = null; }
     }
