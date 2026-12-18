@@ -214,7 +214,26 @@ input[type=color].colorin::-webkit-color-swatch-wrapper{padding:0}input[type=col
 .zoomctl .pill.zf{font-size:10px}
 .zoomctl .pill:disabled{opacity:.4;cursor:default}
 .stage.zoomed{cursor:move}
+.zoomctl .pill.fsonly{font-size:14px}
 body.editing .zoomctl{display:none!important}
+/* pantalla completa: el escenario cubre todo; un toque en la imagen esconde o muestra los controles */
+body.fs{overflow:hidden}
+body.fs .top,body.fs .strip,body.fs .sheet{display:none!important}
+body.fs .stage{position:fixed;inset:0;z-index:40}
+body.fs .stagebar{left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));bottom:max(8px,env(safe-area-inset-bottom))}
+body.fs .zoomctl{right:max(8px,env(safe-area-inset-right))}
+body.fs .mlstat{top:max(10px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right))}
+body.fs .badge{top:max(10px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left))}
+.fsonly{display:none}
+body.fs .fsonly:not([hidden]){display:inline-flex}
+.fsseek{display:none;position:absolute;left:12px;right:60px;bottom:46px;align-items:center;gap:10px;z-index:2}
+body.fs .fsseek:not([hidden]){display:flex}
+body.fs .fsseek{left:max(12px,env(safe-area-inset-left));right:max(60px,calc(env(safe-area-inset-right) + 52px));bottom:calc(46px + env(safe-area-inset-bottom))}
+.fsseek input{flex:1;min-width:0}
+.fsseek span{font-size:10px;font-variant-numeric:tabular-nums;color:var(--fg);background:rgba(7,8,10,.6);padding:3px 6px;border-radius:6px}
+body.fs .stagebar,body.fs .zoomctl,body.fs .fsseek,body.fs .camui,body.fs .mlstat,body.fs .hint{transition:opacity .2s,visibility .2s}
+body.fs.nui .stagebar,body.fs.nui .zoomctl,body.fs.nui .fsseek,body.fs.nui .camui,body.fs.nui .mlstat,body.fs.nui .hint{opacity:0;visibility:hidden}
+@media (max-height:460px){ .zoomctl{gap:3px} .zoomctl .pill{height:30px;min-width:30px;font-size:12px} body.fs .fsseek{bottom:calc(42px + env(safe-area-inset-bottom))} }
 .desk-only{display:none}
 body.desk .desk-only{display:block}
 .empty p.keys{font-size:10px;max-width:60ch;opacity:.85}
@@ -262,6 +281,10 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
     <button class="pill zl" id="zLabel" aria-label="Multiplicador de zoom: tocá para 2×, 4×, 8×" title="Multiplicador: tocá para pasar a 2×, 4×, 8×">1.0×</button>
     <button class="pill" id="zOut" aria-label="Alejar" title="Alejar (−)">－</button>
     <button class="pill zf" id="zFit" aria-label="Ajustar a la pantalla" title="Ajustar a la pantalla (0)">Fit</button>
+    <button class="pill fsonly" id="fsRot" aria-label="Girar la pantalla" title="Girar la pantalla" hidden>⟳</button>
+    <button class="pill" id="fsBtn" aria-label="Pantalla completa" title="Pantalla completa (F)">⛶</button>
+  </div>
+  <div class="fsseek" id="fsSeekBox" hidden><input type="range" class="free" id="fsSeek" min="0" max="1" step="0.001" aria-label="Posición del video"><span id="fsTime">0:00.0</span>
   </div>
   <div class="stagebar">
     <button class="pill" id="playBtn" hidden aria-label="Reproducir o pausar">❚❚</button>
@@ -271,7 +294,7 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
   <section class="empty" id="empty">
     <h1>Turing<br><span>Studio</span></h1>
     <p>Abrí fotos y videos (o compartilos desde la galería), o usá la cámara en vivo. Apilá capas de efectos, reordenalas y exportá para Instagram. Todo se procesa en tu teléfono.</p>
-    <p class="desk-only keys">También podés soltar archivos acá o pegar una imagen con Ctrl+V.<br>Espacio: reproducir · ←/→: cuadro a cuadro (Shift: 1 s) · O: ver el original · +/−: zoom · 0: ajustar · Ctrl+Z / Ctrl+Shift+Z: deshacer y rehacer · Ctrl+D: duplicar la capa abierta · Esc: cerrar</p>
+    <p class="desk-only keys">También podés soltar archivos acá o pegar una imagen con Ctrl+V.<br>Espacio: reproducir · ←/→: cuadro a cuadro (Shift: 1 s) · O: ver el original · +/−: zoom · 0: ajustar · F: pantalla completa · Ctrl+Z / Ctrl+Shift+Z: deshacer y rehacer · Ctrl+D: duplicar la capa abierta · Esc: cerrar</p>
     <div class="bigs">
       <button class="big" id="emptyOpen"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-9 9"/></svg>Abrir</button>
       <button class="big" id="emptyCam"><svg viewBox="0 0 24 24"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg>Cámara</button>
