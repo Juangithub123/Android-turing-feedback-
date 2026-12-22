@@ -15,7 +15,7 @@ export const LIGHTCOLS = [["white", "Blanco", "#ffffff"], ["warm", "Cálido", "#
 export const STREAKCOLS = [["blue", "Azul", "#5a8cff"], ["amber", "Ámbar", "#ffb547"], ["white", "Blanco", "#ffffff"], ["teal", "Turquesa", "#4fe0d0"]];
 export const BLENDS = [["normal", "Normal"], ["screen", "Trama"], ["multiply", "Multiplicar"], ["overlay", "Superponer"], ["soft", "Luz suave"], ["add", "Sumar"], ["lighten", "Aclarar"], ["darken", "Oscurecer"], ["difference", "Diferencia"], ["color", "Color"], ["luminosity", "Luminosidad"]];
 
-export const CATS = [["color", "Color"], ["film", "Película y óptica"], ["print", "Impresión"], ["glitch", "Glitch y sorting"], ["time", "Tiempo"], ["depth", "Profundidad"], ["over", "Superposición"], ["isf", "Shaders ISF"], ["guide", "Guías"]];
+export const CATS = [["color", "Color"], ["film", "Película y óptica"], ["print", "Impresión"], ["glitch", "Glitch y sorting"], ["move", "Mover y repetir"], ["time", "Tiempo"], ["depth", "Profundidad"], ["over", "Superposición"], ["isf", "Shaders ISF"], ["guide", "Guías"]];
 
 // Tipos de parámetro: r = deslizador, c = chips, s = interruptor, x = texto, g = elegir guía.
 // when: "k" (verdadero), "k=v", "k!v", "k>n", "a=v1|v2"; varias condiciones separadas por "&".
@@ -205,6 +205,14 @@ export const DEFS = {
     X("txt", "Texto propio"), C("pos", "Posición", [["bl", "Abajo izq."], ["br", "Abajo der."], ["tl", "Arriba izq."], ["tr", "Arriba der."]], "bl"),
     C("col", "Color", HUDCOLS, "amber"), R("size", "Tamaño", 0.6, 2, 1, 0.05, "x")] },
 
+  xform: { name: "Transformar", cat: "move", kind: "gpu", cost: 0.4, desc: "escala, giro, corrimiento, mosaico y caleidoscopio; con la entrada “Cuadro anterior” hace feedback", params: [
+    R("zoom", "Escala", 0.25, 4, 1, 0.005, "x"), R("rot", "Giro", -180, 180, 0, 0.1, "deg1"), R("x", "Corrimiento X", -0.5, 0.5, 0, 0.001, "pm3"), R("y", "Corrimiento Y", -0.5, 0.5, 0, 0.001, "pm3"),
+    R("sides", "Caleidoscopio", 0, 16, 0, 1, "sides"), C("edge", "Fuera del borde", [["pass", "Ver lo de abajo"], ["mirror", "Espejo"], ["tile", "Mosaico"], ["black", "Negro"]], "pass"),
+    R("hue", "Corrimiento de tono", -30, 30, 0, 0.5, "deg")] },
+  // grupo: encabezado de un conjunto de capas (ver groups.js). No aparece en el catálogo; se arma desde el editor
+  group: { name: "Grupo", cat: "", kind: "gpu", cost: 0.1, desc: "varias capas juntas: se apagan, se mezclan y se enmascaran como una sola", params: [
+    H("Controles del grupo"), R("m1", "Control 1", 0, 1, 0.5, 0.01, null, { hint: "no hace nada solo: en una capa del grupo, tocá ∿ en cualquier control → Valor → Control 1" }), R("m2", "Control 2", 0, 1, 0.5), R("m3", "Control 3", 0, 1, 0.5)] },
+
   // ---------- guías ----------
   g_depth: { name: "Profundidad", cat: "guide", kind: "ml", cost: 6, guide: true, desc: "mapa de distancia (IA): cerca = blanco", params: [
     C("model", "Modelo", [["fast", "Rápido"], ["precise", "Preciso"]], "precise"),
@@ -243,6 +251,8 @@ export const isfInfo = L => parseISF(L.p.code);
 export function newLayer(type, over = {}) {
   const L = { id: uid(), type, on: true, name: "", op: 1, blend: "normal", out: isGuideType(type) ? "guide" : "img",
     mask: { src: "none", lo: 0, hi: 1, soft: 0.1, inv: false }, anim: {}, p: paramDefaults(type) };
+  // de dónde lee la capa: "prev" (lo que viene de arriba), "orig" (la imagen sin capas), "fb" (cuadro anterior) o el id de otra capa
+  L.inp = over.inp || (type === "g_depth" || type === "g_seg" ? "orig" : "prev");
   if (over.p) Object.assign(L.p, over.p);
   for (const k of ["on", "name", "op", "blend", "out"]) if (over[k] !== undefined) L[k] = over[k];
   if (over.mask) Object.assign(L.mask, over.mask);
@@ -256,7 +266,7 @@ const isfName = L => { const e = ISF_EXAMPLES.find(x => x.code === L.p.code); re
 export function normalizeLayer(L) {
   if (!L || !DEFS[L.type]) return null;
   const n = newLayer(L.type); Object.assign(n.p, L.p || {}); for (const k of ["id", "on", "name", "op", "blend", "out"]) if (L[k] !== undefined) n[k] = L[k];
-  Object.assign(n.mask, L.mask || {}); n.anim = L.anim || {}; return fillIsf(n);
+  Object.assign(n.mask, L.mask || {}); n.anim = L.anim || {}; n.inp = L.inp || "prev"; if (L.grp) n.grp = L.grp; /* lo guardado antes de 3.1 sigue leyendo como antes */ return fillIsf(n);
 }
 // ¿se cumple la condición "when" de un parámetro?
 export function whenOk(when, p) {
@@ -307,6 +317,8 @@ export const LOOKS = [
   ["Sorting de profundidad", () => { const d = L("g_depth", { lo: 0.15, hi: 0.85, gamma: 1.2 }); return [d, L("pixelsort", { ang: 90, span: "thr", lo: 0, hi: 0.45, g: d.id, gUse: "both", anim: "breath", aspeed: 0.25, aamt: 0.3 }), L("grade", { con: 0.18, sat: -0.15, fade: 0.1 }), L("grain", { amt: 0.25 })]; }],
   ["Glitch fantasma", () => { const g = L("glitch", { amt: 0.8, block: 0.05, shift: 0.6, speed: 6 }, { out: "guide", name: "Glitch invisible" }); return [g, L("pixelsort", { ang: 0, span: "thr", lo: 0.45, hi: 1, len: 0.35, g: g.id, gUse: "cuts", anim: "drift", aspeed: 0.3 }), L("grade", { con: 0.2, sat: -0.3, temp: -0.1 }), L("dispersion", { amt: 0.25 }), L("grain", { amt: 0.3 })]; }],
   ["Óptica vintage", () => [L("grade", { temp: 0.15, con: -0.08, fade: 0.25, sat: -0.1 }), L("dispersion", { amt: 0.35, center: 0.35 }), L("flare", { amt: 0.7, ghosts: 5, streak: 0.3 }), L("halation", { amt: 0.55 }), L("glow", { mode: "mist", amt: 0.35 }), L("vignette", { amt: 0.35, round: 0.9 }), L("grain", { amt: 0.35, size: 1.8, chroma: 0.25 })]],
+  ["Tramado por distancia", () => { const d = L("g_depth", { smooth: 0.1 }), m = L("g_seg", { soft: 0.1 }); return [d, m, L("grade", { con: 0.25 }), L("dither", { mode: "b8", ink1: "blue", ink2: "cream", px: 4 }, { mask: { src: m.id, lo: 0, hi: 0.5, soft: 0.05 }, anim: { px: { src: "map", id: d.id, lo: 8, hi: 3, g: 1 } } }), L("dither", { mode: "b8", px: 2, ink1: "black", ink2: "orange" }, { mask: { src: m.id, lo: 0.5, hi: 1, soft: 0.05 } })]; }],
+  ["Túnel", () => { const m = L("g_seg", { soft: 0.3 }); return [m, L("xform", { zoom: 1.035, rot: 0.6, hue: 3, edge: "mirror" }, { inp: "fb", op: 0.94, mask: { src: m.id, lo: 0, hi: 0.5, soft: 0.15 } }), L("grade", { con: 0.1 }), L("grain", { amt: 0.15 })]; }],
   ["Tilt-shift", () => { const gr = L("g_grad", { type: "band", ang: 0, size: 0.16, soft: 0.35 }); return [L("grade", { sat: 0.25, con: 0.15 }), gr, L("blur", { rad: 0.45 }, { mask: { src: gr.id, lo: 0, hi: 1, soft: 0.2, inv: true } }), L("vignette", { amt: 0.15 })]; }],
 ];
 export function lookStack(name) { const l = LOOKS.find(x => x[0] === name); return l ? l[1]() : []; }

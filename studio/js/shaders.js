@@ -22,7 +22,7 @@ vec3 screen(vec3 a, vec3 b){ return 1.0-(1.0-a)*(1.0-b); }
 
 // envoltura: mezcla con la entrada según modo, opacidad y máscara (guía, luz propia o nada)
 const WRAP = `
-uniform sampler2D uMaskTex; uniform float uMaskMode, uMaskLo, uMaskHi, uMaskSoft, uMaskInv, uOp, uBlend;
+uniform sampler2D uMaskTex; uniform float uMaskMode, uMaskLo, uMaskHi, uMaskSoft, uMaskInv, uOp, uBlend, uHasBase; uniform sampler2D uBase; // uBase: sobre qué se mezcla, cuando la capa lee otra imagen que la que viene de arriba
 vec3 blendFn(vec3 b, vec3 s, float mode){ int m=int(mode+0.5);
   if(m==1) return screen(b,s);
   if(m==2) return b*s;
@@ -37,12 +37,12 @@ vec3 blendFn(vec3 b, vec3 s, float mode){ int m=int(mode+0.5);
   return s; }
 float maskAt(vec2 uv){
   if(uMaskMode<0.5) return 1.0;
-  float v = uMaskMode<1.5 ? luma(texture(uMaskTex,uv).rgb) : luma(texture(uIn,uv).rgb);
+  float v = uMaskMode<1.5 ? luma(texture(uMaskTex,uv).rgb) : luma(uHasBase>0.5?texture(uBase,uv).rgb:texture(uIn,uv).rgb);
   float s=max(uMaskSoft,0.001);
   float a = uMaskLo<=0.001 ? 1.0 : smoothstep(uMaskLo-s,uMaskLo+s,v);
   float b = uMaskHi>=0.999 ? 1.0 : 1.0-smoothstep(uMaskHi-s,uMaskHi+s,v);
   float m=a*b; return uMaskInv>0.5?1.0-m:m; }
-void main(){ vec2 fc=gl_FragCoord.xy, uv=fc/uRes; vec4 base=texture(uIn,uv); vec4 f=fx(uv,fc);
+void main(){ vec2 fc=gl_FragCoord.xy, uv=fc/uRes; /*MODS*/ vec4 base=uHasBase>0.5?texture(uBase,uv):texture(uIn,uv); vec4 f=fx(uv,fc);
   vec3 r=blendFn(base.rgb,clamp(f.rgb,0.0,1.0),uBlend); float m=clamp(uOp*maskAt(uv)*f.a,0.0,1.0);
   outColor=vec4(mix(base.rgb,r,m),1.0); }`;
 
@@ -149,6 +149,15 @@ vec4 fx(vec2 uv, vec2 fc){ float g=uHasGuide>0.5?luma(texture(uGuide,uv).rgb):lu
   else u2=uv-d*g*u_amt*0.2;
   return vec4(tex(clamp(u2,0.0,1.0)),1.0); }`,
 
+// uStep: con el cuadro anterior como entrada, el movimiento se mide por 1/30 de segundo
+xform: `uniform float uStep,u_zoom,u_rot,u_x,u_y,u_sides,u_edge,u_hue;
+vec4 fx(vec2 uv, vec2 fc){ vec2 asp=vec2(uRes.x/uRes.y,1.0), q=(uv-0.5-vec2(u_x,u_y)*uStep)*asp; float a=radians(-u_rot*uStep);
+  q=mat2(cos(a),-sin(a),sin(a),cos(a))*q/pow(max(u_zoom,0.01),uStep);
+  if(u_sides>1.5){ float w=6.2831853/floor(u_sides+0.5), g=atan(q.y,q.x), r=length(q); g=abs(mod(g,w)-w*0.5); q=r*vec2(cos(g),sin(g)); }
+  vec2 p=q/asp+0.5; int e=int(u_edge+0.5); bool o=p.x<0.0||p.y<0.0||p.x>1.0||p.y>1.0;
+  if(o){ if(e==0) return vec4(0.0); if(e==3) return vec4(0.0,0.0,0.0,1.0); p=e==1?1.0-abs(1.0-mod(p,2.0)):fract(p); }
+  vec3 c=texture(uIn,p).rgb; if(u_hue!=0.0){ vec3 h=rgb2hsv(c); h.x=fract(h.x+u_hue*uStep/360.0); c=hsv2rgb(h); } return vec4(c,1.0); }`,
+
 // ---------- guías de una pasada (salida en gris) ----------
 g_key: `uniform float u_mode,u_lo,u_hi,u_hue,u_htol,u_soft;
 vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); int m=int(u_mode+0.5); float v, s=max(u_soft,0.001);
@@ -189,7 +198,7 @@ void main(){ vec2 o=gl_FragCoord.xy-uRes*0.5; float c=cos(uAng), s=sin(uAng); ve
   outColor=vec4(0,0,0,1); }`,
 // promedio progresivo (mezcla de cuadros del hyperlapse)
 accum: `uniform sampler2D uA; uniform float uW; void main(){ vec2 uv=gl_FragCoord.xy/uRes; outColor=vec4(mix(texture(uA,uv).rgb,texture(uIn,uv).rgb,uW),1.0); }`,
-present: `void main(){ vec2 uv=gl_FragCoord.xy/uRes; outColor=vec4(texture(uIn,vec2(uv.x,1.0-uv.y)).rgb,1.0); }`,
+present: `uniform float uDith; void main(){ vec2 uv=gl_FragCoord.xy/uRes; vec3 c=texture(uIn,vec2(uv.x,1.0-uv.y)).rgb; if(uDith>0.5) c+=(h12(gl_FragCoord.xy)-0.5)/255.0; outColor=vec4(c,1.0); }`,
 copy: `void main(){ outColor=texture(uIn,gl_FragCoord.xy/uRes); }`,
 flipy: `void main(){ vec2 uv=gl_FragCoord.xy/uRes; outColor=texture(uIn,vec2(uv.x,1.0-uv.y)); }`,
 solid: `uniform vec4 uC; void main(){ outColor=uC; }`,
@@ -462,3 +471,33 @@ export function fxSource(name) {
   throw new Error("shader desconocido: " + name);
 }
 export const hasFx = name => !!(FX[name] || COMP[name] || TIME[name]);
+
+// ---------- controles manejados por un mapa ----------
+// Variante de un efecto donde los controles `keys` dejan de ser un número y salen de una guía, píxel por píxel.
+// uM_<clave>: la guía · uP_<clave>: (valor en 0, valor en 1, curva)
+export function variantSource(name, keys) {
+  let src = fxSource(name), decl = "", set = "";
+  for (const k of keys) {
+    const n = src.length; src = src.replace(/uniform float ([^;]+);/g, (all, l) => { const v = l.split(",").map(x => x.trim()), r = v.filter(x => x !== "u_" + k); return r.length === v.length ? all : r.length ? "uniform float " + r.join(",") + ";" : ""; });
+    if (src.length === n) throw new Error("el control " + k + " no existe en " + name);
+    decl += `uniform sampler2D uM_${k}; uniform vec3 uP_${k}; float u_${k};\n`;
+    // punto del tramado: el mapa se lee por bloques y el tamaño se redondea a un divisor del bloque, así las celdas encajan
+    if (name === "dither" && k === "px") set += `{ float B=max(uU,0.5)*24.0; vec2 bc=(floor(fc/B)+0.5)*B/uRes; float v=pow(clamp(luma(texture(uM_px,clamp(bc,0.0,1.0)).rgb),0.0,1.0),uP_px.z); v=mix(uP_px.x,uP_px.y,v); u_px=v<1.5?1.0:v<2.5?2.0:v<3.5?3.0:v<5.0?4.0:v<7.0?6.0:v<10.0?8.0:12.0; }`;
+    else set += `u_${k}=mix(uP_${k}.x,uP_${k}.y,pow(clamp(luma(texture(uM_${k},uv).rgb),0.0,1.0),uP_${k}.z));`;
+  }
+  return src.replace("vec3 screen(vec3 a, vec3 b)", decl + "vec3 screen(vec3 a, vec3 b)").replace("/*MODS*/", set);
+}
+// ---------- varias capas en una sola pasada ----------
+// Solo efectos que miran su propio píxel. Cada capa conserva su mezcla, opacidad y máscara; entre una y otra no se redondea.
+export const FUSABLE = new Set(["grade", "vignette", "grain"]);
+export function fusedSource(types) {
+  let body = "", main = "";
+  types.forEach((t, i) => {
+    const f = FX[t].replace(/\bu_(\w+)/g, `u${i}_$1`).replace(/\buSeed\b/g, `u${i}S`).replace("vec4 fx(", `vec4 fx${i}(`).replace(/tex\(uv\)/g, "gC");
+    body += `uniform float u${i}S,u${i}Op,u${i}Bl,u${i}Mm; uniform vec4 u${i}Mk; uniform sampler2D u${i}Mt;\n` + f + "\n";
+    main += `{ vec3 b=gC; vec4 f=fx${i}(uv,fc); float m=u${i}Op*f.a; if(u${i}Mm>0.5) m*=msk(u${i}Mm<1.5?luma(texture(u${i}Mt,uv).rgb):luma(b),u${i}Mk); gC=mix(b,blendFn(b,clamp(f.rgb,0.0,1.0),u${i}Bl),clamp(m,0.0,1.0)); }\n`;
+  });
+  const bl = WRAP.slice(WRAP.indexOf("vec3 blendFn"), WRAP.indexOf("float maskAt"));
+  return HEAD + "vec3 gC;\n" + bl + `float msk(float v, vec4 k){ float s=max(k.z,0.001), a=k.x<=0.001?1.0:smoothstep(k.x-s,k.x+s,v), b=k.y>=0.999?1.0:1.0-smoothstep(k.y-s,k.y+s,v), m=a*b; return k.w>0.5?1.0-m:m; }\n` + body +
+    "uniform sampler2D uBase; uniform float uHasBase;\nvoid main(){ vec2 fc=gl_FragCoord.xy, uv=fc/uRes; gC=texture(uIn,uv).rgb;\n" + main + "outColor=vec4(gC,1.0); }";
+}

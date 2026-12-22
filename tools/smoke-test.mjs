@@ -220,6 +220,17 @@ step("Studio v2: 30 capas, una sola detección compartida y memoria liberada al 
     S.stack = [N("g_seg", { p: { cache: false } }), N("clones")]; const c = S.ML.calls.seg; await S.runExport([it], "final"); r.seg = S.ML.calls.seg - c; r.n = Math.floor(0.4 * S.G.fps + 1e-6); done();
     S.stack = [N("grade")]; await new Promise(z => setTimeout(z, 800)); r.states = S.R.st.size; it.trim = tr; S.stack = back; return r; });
   ok(q.many, "con 30 capas no exporta"); ok(q.seg <= q.n, `Personas y Clones detectan por separado: ${q.seg} en ${q.n} cuadros`); ok(q.states <= 1, "quedaron estados de capas borradas: " + q.states); }
+step("Studio v2: señales, entradas, grupos y capas unidas");
+{ const q = await page.evaluate(async () => { const C = await import("/studio/js/catalog.js"), Sg = await import("/studio/js/signals.js"), G = await import("/studio/js/groups.js"), E = window.__studio.E, r = {}, bad = [];
+    r.norm = C.lookStack("Tramado por distancia").map(C.normalizeLayer).filter(Boolean).length; r.n = 0;
+    for (const t in C.DEFS) for (const k of Sg.mapKeys(t)) { r.n++; if (!E.ensure(t + "~" + k)) bad.push(t + "." + k); } r.bad = bad.join(" "); r.fus = E.ensure("fus:grade,vignette,grain,grade");
+    const st = [C.newLayer("group"), C.newLayer("grade"), C.newLayer("grain"), C.newLayer("blur")]; st[1].grp = st[2].grp = st[0].id; G.moveRow(st, 0, 3); r.grp = st.map(l => l.type).join(); r.len = G.blockLen(st, 1); return r; });
+  ok(q.norm === 5, "normalizar una pila guardada pierde capas"); ok(!q.bad && q.n > 60, "controles con mapa que no compilan: " + q.bad); ok(q.fus, "no compila la unión de capas"); ok(q.grp === "blur,group,grade,grain" && q.len === 3, "mover un grupo lo rompe: " + q.grp); }
+for (const n of ["Tramado por distancia", "Túnel"]) { await page.click(".tab[data-tab=looks]"); await page.click(`.look:nth-child(${looks.indexOf(n) + 1})`); await page.waitForTimeout(1500); }
+step("Studio v2: guardar el proyecto, recargar y seguir");
+{ const a = await page.evaluate(async () => { await __studio.saveProject(); return { n: __studio.items.length, s: __studio.stack.map(l => l.type).join() }; });
+  await page.reload(); await page.waitForFunction(() => window.__studio); await page.click("#emptyResume"); await page.waitForFunction(() => __studio.cur >= 0, null, { timeout: 60000 }).catch(() => fail("Studio v2", "el proyecto no se reabrió")); await page.waitForTimeout(800);
+  const b = await page.evaluate(() => ({ n: __studio.items.length, s: __studio.stack.map(l => l.type).join(), cut: __studio.items.some(i => i.cut && i.cut.fr.size) })); ok(a.n === b.n && a.s === b.s, "el proyecto volvió distinto: " + JSON.stringify([a, b])); ok(b.cut, "se perdió el recorte al reabrir"); }
 step("Studio v2: video con look Vigilancia, estabilizar y hyperlapse 2×");
 await page.click(".strip .thumb:nth-child(2)"); await page.waitForTimeout(1500);
 await page.click(".tab[data-tab=looks]"); await page.click(`.look:nth-child(${looks.indexOf("Vigilancia") + 1})`);

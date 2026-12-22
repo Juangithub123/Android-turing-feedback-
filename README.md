@@ -67,6 +67,9 @@ studio/js/motion.js     v2: formatos, encuadre, trackeo de punto, clavado, estab
 studio/js/editor.js     v2: editor de punto y de objetos (línea de tiempo, keyframes, cortar, deshacer)
 studio/js/objects.js    v2: detectar, elegir y seguir objetos para los clones
 studio/js/bench.js      v2: medición del teléfono y recomendaciones
+studio/js/signals.js    v2: qué mueve cada control (mapas, valores, keyframes)
+studio/js/groups.js     v2: grupos de capas y reordenación
+studio/js/projects.js   v2: guardado automático y archivo .turing
 studio/js/device.js     v2: topes de memoria según el equipo y por qué no hay WebGPU
 studio/js/frames.js     v2: lectura de cuadros en orden para los trackeos
 studio/js/util.js       v2: utilidades
@@ -207,6 +210,19 @@ Convención de texturas: fila 0 = arriba en todas; solo la pasada `present` invi
 - **Trackeos (`frames.js`):** `openFrames` lee en orden con Mediabunny (hacia atrás, de a tandas) y, si el decodificador falla o no responde, busca en el `<video>` como antes.
 - **IA en CPU en un worker** (`ort.env.wasm.proxy`): la página no se congela mientras calcula. Si no anda, vuelve al hilo principal y lo recuerda (`turing-studio-mlworker-v1`); `?noproxy` lo desactiva para comparar.
 - **WebGPU y placas PowerVR** (Moto G22 y otros con Helio G3x): Chrome lo habilita recién desde Android 16; ahí la IA va por la CPU y Ajustes lo explica.
+
+### Señales, entradas y grupos (3.1.0)
+
+- **Señales (`signals.js`):** `L.anim[clave]` acepta onda (como antes), `map` (una guía mueve el control píxel por píxel), `val` (un número por cuadro: manchas, cuánto ocupa una guía, punto trackeado, avance, control de grupo) y `keys` (keyframes, en el tiempo del video original). `evalParams` resuelve los números; los mapas se resuelven en el shader: `variantSource` arma una variante donde `u_clave` sale de la guía. `mapKeys` dice qué controles lo admiten: solo los que se leen en la pasada final. Al sumar un efecto, revisarla.
+- **Entrada (`L.inp`):** `prev`, `orig`, `fb` (cuadro anterior) o el id de otra capa. El efecto lee esa imagen y se mezcla sobre lo de arriba (`uBase` en `WRAP`). El feedback y su opacidad se miden por 1/30 s. Las capas de IA nuevas leen el original; en la cámara en vivo, lo que les llega.
+- **Grupos (`groups.js`):** la pila sigue siendo una lista; un grupo es una capa `group` seguida de sus miembros (`L.grp`). Toda reordenación pasa por `moveRow` + `fixGroups`.
+- **Unión de capas:** `_fuse` junta Revelado, Viñeta y Grano seguidos (hasta 6) en una pasada (`fusedSource`), con sus mezclas y máscaras. En la vista previa espera 20 cuadros de pila quieta para no compilar mientras se edita. Diferencia con pasadas separadas: 1/255.
+- **16 bits (`R.fmt`):** opcional en Ajustes. Lo que se sube desde un lienzo o arreglo va siempre a texturas `rgba8`.
+
+### Proyectos (`projects.js`, 3.1.0)
+
+- IndexedDB `turing-studio-db`: `projects` (registro), `files` (copia de cada foto o video, una vez) y `cuts` (máscaras, comprimidas). `touch()` programa el guardado; también guarda al salir de la app. Si un archivo no entra (tope 700 MB con poca RAM, 3 GB si no, o 60 % del espacio libre) se guarda todo lo demás y al abrir se pide el original (`askLost`).
+- **`.turing`:** `TURING1\n` + largo + cabecera gzip (`pack`: Map, Date y arreglos numéricos) + archivos tal cual. Al importar se generan identificadores nuevos. Los nombres que vienen de un archivo se muestran siempre como texto (`esc`).
 
 ### Vista previa
 
