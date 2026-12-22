@@ -1,6 +1,6 @@
 // Motor WebGL2: texturas reutilizables, programas compilados bajo demanda, pasadas de pantalla completa,
 // subida de imágenes y lectura de píxeles. No sabe nada de capas: eso lo arma render.js.
-import { VS, fxSource } from "./shaders.js";
+import { VS, fxSource, variantSource, fusedSource } from "./shaders.js";
 import { Emitter } from "./util.js";
 import { budgets } from "./device.js";
 
@@ -50,6 +50,12 @@ export class Engine extends Emitter {
   }
   // registra un programa con código propio y lo compila ya (los errores de compilación se lanzan acá)
   define(name, src) { if (!this.custom.has(name)) this.custom.set(name, src); try { this.prog(name); } catch (e) { this.custom.delete(name); throw e; } }
+  // variantes con controles por mapa ("efecto~clave,clave") y capas unidas ("fus:efecto,efecto"): se arman al pedirlas
+  ensure(name) {
+    if (this.progs.has(name)) return true; if (this.bad && this.bad.has(name)) return false;
+    try { if (!this.custom.has(name)) { const [t, k] = name.split("~"); this.custom.set(name, name.startsWith("fus:") ? fusedSource(name.slice(4).split(",")) : variantSource(t, k.split(","))); } this.prog(name); return true; }
+    catch (e) { console.warn("No se pudo armar " + name + ":", e.message || e); (this.bad ||= new Set()).add(name); this.custom.delete(name); return false; }
+  }
   _loc(p, n) { let l = p.loc.get(n); if (l === undefined) { l = this.gl.getUniformLocation(p.pr, n); p.loc.set(n, l); } return l; }
 
   // ---------- texturas ----------
@@ -123,9 +129,10 @@ export class Engine extends Emitter {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   // muestra una textura en el canvas del motor (invirtiendo filas) al tamaño de la textura
-  present(t) { if (this.canvas.width !== t.w || this.canvas.height !== t.h) { this.canvas.width = t.w; this.canvas.height = t.h; } this.pass("present", null, {}, { uIn: t }); }
+  present(t) { if (this.canvas.width !== t.w || this.canvas.height !== t.h) { this.canvas.width = t.w; this.canvas.height = t.h; } this.pass("present", null, { uDith: t.fmt === "rgba16f" ? 1 : 0 }, { uIn: t }); }
   // lee píxeles RGBA (fila 0 = arriba)
   read(t, out) {
+    if (t.fmt === "rgba16f") { const o = this.tex(t.w, t.h); this.pass("copy", o, {}, { uIn: t }); const px = this.read(o, out); this.release(o); return px; } // solo se leen bytes
     const gl = this.gl, n = t.w * t.h * 4; const buf = out && out.length === n ? out : new Uint8Array(n);
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.readPixels(0, 0, t.w, t.h, gl.RGBA, gl.UNSIGNED_BYTE, buf); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return buf;

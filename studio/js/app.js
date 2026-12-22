@@ -7,7 +7,7 @@ import { Engine } from "./engine.js";
 import { Renderer, isAnimated } from "./render.js";
 import * as ML from "./ml.js";
 import { readMeta, probeVideo, readFrames, VideoWriter, hasWebCodecs, seekEl, getMB, encHw } from "./media.js";
-import { env as menv, FORMATS, cropRect, outSize, viewAt, toSrc, motionOf, analyze, analysisNeeded, analysisReady, drawMarker, hasTrack, trackCover, trackGrid, lockInfo } from "./motion.js";
+import { env as menv, FORMATS, cropRect, outSize, viewAt, toSrc, motionOf, analyze, analysisNeeded, analysisReady, drawMarker, trackA, trackAt, pathSmooth, toOut, hasTrack, trackCover, trackGrid, lockInfo } from "./motion.js";
 import * as ED from "./editor.js";
 import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./objects.js";
 import { cutMaskAt } from "./cutout.js";
@@ -16,9 +16,12 @@ import * as Z from "./zoom.js";
 import { maxPhoto, whyNoWebGPU } from "./device.js";
 import "./touchui.js";
 import { fmtDate, fmtGps } from "./cpu.js";
+import * as P from "./projects.js";
+import { VALUES, BLOB_VALUES, mapKeys, setKey, dropKey, keyAt, KEY_TOL } from "./signals.js";
+import { fixGroups, moveRow, blockLen, groupWith } from "./groups.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "3.0.0";
+export const VERSION = "3.1.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -32,8 +35,8 @@ E.on("restored", () => { srcTex = null; srcKey = null; dirty = true; looksDirty 
 
 // ---------- estado ----------
 const saved = store.get(STATE_KEY, null);
-const G = Object.assign({ fmt: "4:5", size: 1080, fps: 30, prev: "auto", pdur: 6, ep: "auto", zres: "ask" }, saved && saved.G);
-ML.settings.ep = G.ep;
+const G = Object.assign({ fmt: "4:5", size: 1080, fps: 30, prev: "auto", pdur: 6, ep: "auto", zres: "ask", bits: 8 }, saved && saved.G);
+ML.settings.ep = G.ep; const setBits = () => { R.fmt = G.bits === 16 ? "rgba16f" : "rgba8"; }; setBits();
 let stack = (saved && saved.stack ? saved.stack.map(normalizeLayer).filter(Boolean) : null) || lookStack("Tibio");
 let lookName = saved ? saved.lookName || "" : "Tibio";
 let userLooks = store.get(LOOKS_KEY, null);
@@ -41,13 +44,13 @@ if (!userLooks) { // migración de los looks guardados con la versión anterior
   userLooks = (store.get("turing-studio-looks-v1", []) || []).map(u => ({ name: u.name, stack: migrateV1Look(u.look) })).filter(u => u.stack.length);
   store.set(LOOKS_KEY, userLooks);
 }
-let persistT; function persist() { clearTimeout(persistT); persistT = setTimeout(() => store.set(STATE_KEY, { G, stack, lookName }), 300); }
+let persistT; function persist() { touch(); clearTimeout(persistT); persistT = setTimeout(() => store.set(STATE_KEY, { G, stack, lookName }), 300); }
 
 // historial (deshacer / rehacer) de la pila de capas
 const hist = [JSON.stringify(stack)]; let hpos = 0;
 function commit() { const s = JSON.stringify(stack); if (s === hist[hpos]) return; hist.splice(hpos + 1); hist.push(s); if (hist.length > 80) hist.shift(); hpos = hist.length - 1; syncHist(); }
 let commitT; function commitSoon() { clearTimeout(commitT); commitT = setTimeout(commit, 500); }
-function restore(i) { hpos = i; stack = JSON.parse(hist[i]).map(normalizeLayer).filter(Boolean); lookName = ""; persist(); changed(true); syncHist(); }
+function restore(i) { hpos = i; stack = fixGroups(JSON.parse(hist[i]).map(normalizeLayer).filter(Boolean)); lookName = ""; persist(); changed(true); syncHist(); }
 function syncHist() { $("undoBtn").disabled = hpos <= 0; $("redoBtn").disabled = hpos >= hist.length - 1; }
 $("undoBtn").addEventListener("click", () => { if (hpos > 0) restore(hpos - 1); });
 $("redoBtn").addEventListener("click", () => { if (hpos < hist.length - 1) restore(hpos + 1); });
@@ -55,10 +58,13 @@ $("redoBtn").addEventListener("click", () => { if (hpos < hist.length - 1) resto
 // ---------- archivos ----------
 const items = []; let cur = -1, mode = "edit"; // mode: edit | cam
 const video = document.createElement("video"); video.muted = true; video.playsInline = true; video.setAttribute("playsinline", ""); video.preload = "auto";
+// si la vista previa va lenta, el video puede llegar al final antes de que el bucle lo vuelva al inicio del tramo
+video.addEventListener("ended", () => { const it = item(); if (!it || it.kind !== "vid" || busy || ED.editMode) return; video.currentTime = it.trim[0]; R.reset(); video.play().catch(() => { }); });
 menv.video = video; menv.fps = G.fps; menv.fmt = G.fmt;
 let srcTex = null, srcKey = null, dirty = true, looksDirty = true;
 const item = () => mode === "cam" ? cam.item : (cur >= 0 ? items[cur] : null);
 async function addFiles(list) {
+  const pj = [...list].find(P.isProject); if (pj) return importProject(pj);
   const fl = [...list].filter(f => /^(image|video)\//.test(f.type) || /\.(jpe?g|png|webp|heic|avif|mp4|mov|webm|m4v)$/i.test(f.name));
   if (!fl.length) { toast("Elegí fotos o videos."); return; }
   const first = items.length;
@@ -66,7 +72,7 @@ async function addFiles(list) {
     const kind = f.type.startsWith("video") || /\.(mp4|mov|webm|m4v)$/i.test(f.name) ? "vid" : "img";
     items.push({ id: uid(), file: f, kind, name: f.name, crop: { x: 0.5, y: 0.5, zoom: 1 }, trim: [0, 1], meta: await readMeta(f, kind), thumb: null });
   }
-  if (mode === "cam") stopCamera();
+  if (mode === "cam") stopCamera(); ensureProject();
   renderStrip(); await select(first);
   for (const it of items.slice(first)) if (!it.thumb && it.kind === "img") quickThumb(it);
 }
@@ -82,6 +88,7 @@ async function quickThumb(it) { // miniatura de la tira sin decodificar la foto 
     it.thumb = c.toDataURL("image/jpeg", 0.7); renderStrip(); } catch { }
 }
 async function openItem(it) { // decodifica la foto o prepara el video
+  if (!it.file) { const e = new Error("Falta el archivo original de “" + it.name + "”."); e.lost = true; throw e; }
   if (it.kind === "img") {
     if (!it.bitmap) {
       try { let b = await decodeImage(it.file);
@@ -96,7 +103,7 @@ async function openItem(it) { // decodifica la foto o prepara el video
       it.info = await probeVideo(it.file, video);
       it.url = it.info.url || URL.createObjectURL(it.file);
       it.w = it.info.w; it.h = it.info.h; it.dur = it.info.dur;
-      if (it.trim[1] === 1 && it.trim[0] === 0) it.trim = [0, it.dur];
+      if (!it.restored && it.trim[1] === 1 && it.trim[0] === 0) it.trim = [0, it.dur];
     }
     if (video.src !== it.url) { video.src = it.url; await new Promise((res, rej) => { video.onloadeddata = res; video.onerror = () => rej(new Error("No se pudo reproducir ese video.")); }); }
     // el elemento <video> puede reportar otro tamaño (rotación): manda el que se va a subir a la GPU
@@ -108,8 +115,8 @@ async function select(i) {
   if (i < 0 || i >= items.length) return;
   const prev = items[cur]; if (prev && prev !== items[i] && prev.bitmap && !busy) { prev.bitmap.close(); prev.bitmap = null; }
   const it = items[i]; cur = -1; video.pause();
-  try { await openItem(it); } catch (e) { toast(e.message, 5000); return; }
-  cur = i; srcKey = null; R.reset(); photoT0 = now(); Z.fit();
+  try { await openItem(it); } catch (e) { if (e.lost) askLost(it, i); else toast(e.message, 5000); renderStrip(); return; }
+  cur = i; touch(); srcKey = null; R.reset(); photoT0 = now(); Z.fit();
   if (!it.thumb) makeThumb(it);
   $("empty").hidden = true; $("expBtn").disabled = false;
   $("sub").textContent = (it.kind === "img" ? "Foto" : "Video") + " · " + (i + 1) + " de " + items.length + " · " + it.w + "×" + it.h + (it.kind === "vid" ? " · " + fmtS(it.dur) : "");
@@ -123,7 +130,7 @@ function makeThumb(it) {
 function renderStrip() {
   const s = $("strip"); s.hidden = items.length < 2 || mode === "cam"; s.innerHTML = "";
   items.forEach((it, i) => { const b = document.createElement("button"); b.className = "thumb"; b.setAttribute("aria-current", String(i === cur)); b.setAttribute("aria-label", it.name);
-    if (it.thumb) b.style.backgroundImage = `url(${it.thumb})`; if (it.kind === "vid") b.innerHTML = "<i>▶</i>"; b.addEventListener("click", () => select(i)); s.appendChild(b); });
+    if (it.thumb) b.style.backgroundImage = `url(${it.thumb})`; if (!it.file) { b.innerHTML = "<i>falta</i>"; b.style.opacity = 0.55; } else if (it.kind === "vid") b.innerHTML = "<i>▶</i>"; b.addEventListener("click", () => select(i)); s.appendChild(b); });
   const add = document.createElement("button"); add.className = "thumb add"; add.textContent = "+"; add.setAttribute("aria-label", "Agregar"); add.addEventListener("click", () => $("files").click()); s.appendChild(add);
   $("applyAll").hidden = items.length < 2;
 }
@@ -152,9 +159,17 @@ function uploadSource(it) {
 function frameInfo(it) {
   if (it.kind === "vid") { const m = motionOf(it), tS = video.currentTime; return { t: Math.max(0, (tS - it.trim[0]) / m.speed), tSrc: tS - it.trim[0], srcT: tS, frame: Math.round((tS - it.trim[0]) * G.fps), animating: true }; }
   if (it.kind === "cam") { const t = (now() - cam.t0) / 1000; return { t, tSrc: t, srcT: 0, frame: Math.floor(t * 30), animating: true }; }
-  const anim = hasAnim() && photoPlay, t = anim ? (now() - photoT0) / 1000 : 0;
+  const anim = hasAnim() && photoPlay, t = anim ? (now() - photoT0) / 1000 : photoStop;
   return { t, tSrc: 0, srcT: 0, frame: anim ? Math.floor(t * G.fps) : 0, animating: anim };
 }
+// datos para las señales: tiempo de los keyframes (el del video original, así recortar no los corre), avance y punto trackeado
+function sigInfo(it, v, srcT, t, W, H) {
+  const vid = it.kind === "vid", a = vid ? trackA(it) : null, len = vid ? it.trim[1] - it.trim[0] : G.pdur;
+  return { kt: vid ? srcT : it.kind === "img" ? t % G.pdur : t, prog: it.kind === "cam" ? null : clamp(vid ? (srcT - it.trim[0]) / Math.max(0.01, len) : t % G.pdur / G.pdur, 0, 1),
+    point: () => { if (!a) return null; const q = trackAt(a, srcT, pathSmooth(motionOf(it))); if (!q) return null; const o = toOut(v, W, H, q); return { x: clamp(o.x / W, 0, 1), y: clamp(o.y / H, 0, 1) }; } };
+}
+const keyTime = () => { const it = item(); return !it || it.kind === "cam" ? 0 : it.kind === "vid" ? video.currentTime : (photoPlay && hasAnim() ? (now() - photoT0) / 1000 : photoStop) % G.pdur; };
+let photoStop = 0;
 async function loop() {
   requestAnimationFrame(loop);
   const it = item(); if (!it || busy || rendering || E.lost) return;
@@ -175,7 +190,7 @@ async function loop() {
     if (!srcTex) { dirty = true; return; }
     const [W, H] = previewDims(it), fi = frameInfo(it), v = it.kind === "cam" ? camView(it) : viewAt(it, fi.srcT, G.fmt, G.fps);
     const tex = await R.render({ srcTex, srcW: srcTex.w, srcH: srcTex.h, view: v, mirror: it.kind === "cam" && cam.facing === "user", W, H, stack, t: fi.t, tSrc: fi.tSrc, frame: fi.frame, fps: G.fps,
-      animating: fi.animating, sync: false, isVideo: it.kind === "vid", live: it.kind === "cam", still: it.kind === "img", srcKey: it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: fi.srcT, cutMask: t => cutMaskAt(it, t), cutRev: it.cut ? it.cut.rev : 0, frameKey: it.id + ":" + fi.frame + ":" + (it.kind === "img" ? 0 : srcKey),
+      animating: fi.animating, ...sigInfo(it, v, fi.srcT, fi.t, W, H), sync: false, isVideo: it.kind === "vid", live: it.kind === "cam", still: it.kind === "img", srcKey: it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: fi.srcT, cutMask: t => cutMaskAt(it, t), cutRev: it.cut ? it.cut.rev : 0, frameKey: it.id + ":" + fi.frame + ":" + (it.kind === "img" ? 0 : srcKey),
       meta: it.meta, viewGuide, bypass: showOrig, pickDets: pickFn(it, fi.srcT), post: it.kind === "vid" ? (x, w, h) => drawMarker(x, w, h, it, v, fi.srcT, G.fps, markerColor()) : null });
     E.present(tex);
     if (cam.rec) cam.recDraw();
@@ -237,7 +252,7 @@ stageEl.addEventListener("pointermove", e => {
   if (picking && n === "pointerup" && !ptr.moved && it) { ptr = null; showOrig = false; $("badge").hidden = true; pickAt(e); return; }
   if (!ptr.moved && !showOrig && it && fsOn) document.body.classList.toggle("nui");
   else if (!ptr.moved && !showOrig && it && it.kind === "vid") togglePlay();
-  else if (!ptr.moved && !showOrig && it && it.kind === "img" && hasAnim()) { photoPlay = !photoPlay; photoT0 = now(); syncUI(); }
+  else if (!ptr.moved && !showOrig && it && it.kind === "img" && hasAnim()) { photoPlay = !photoPlay; photoT0 = now(); photoStop = 0; syncUI(); }
   if (showOrig) { showOrig = false; $("badge").hidden = true; dirty = true; } if (ptr.moved) looksDirty = true; ptr = null; }));
 // ruedita (o pellizco del trackpad): zoom alrededor del cursor
 stageEl.addEventListener("wheel", e => {
@@ -293,7 +308,7 @@ async function pickAt(e) {
   }
 }
 function rgbHsv(r, g, b) { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; let h = 0; if (d > 1e-6) { h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; if (h < 0) h += 360; } return [h, mx ? d / mx : 0, mx]; }
-function togglePlay() { const it = item(); if (!it) return; if (it.kind === "vid") { if (video.paused) video.play().catch(() => { }); else video.pause(); } else { photoPlay = !photoPlay; photoT0 = now(); dirty = true; } syncUI(); }
+function togglePlay() { const it = item(); if (!it) return; if (it.kind === "vid") { if (video.paused) video.play().catch(() => { }); else video.pause(); } else { photoPlay = !photoPlay; photoT0 = now(); photoStop = 0; dirty = true; } syncUI(); }
 $("playBtn").addEventListener("click", togglePlay);
 $("qualBtn").addEventListener("click", () => { const order = ["auto", "fast", "normal", "max"]; G.prev = order[(order.indexOf(G.prev) + 1) % order.length]; persist(); dirty = true; syncUI(); toast("Vista previa: " + QUAL[G.prev], 1500); });
 const QUAL = { auto: "auto", fast: "rápida", normal: "normal", max: "máxima" };
@@ -364,11 +379,15 @@ $("looksFile").addEventListener("change", async e => {
 let selId = null, catalogOpen = false;
 const idx = id => stack.findIndex(l => l.id === id);
 const guidesBefore = i => stack.slice(0, i).filter(l => l.out === "guide");
+const esc = s => String(s).replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";");
 function layerSummary(L) {
   const parts = [];
   if (L.out === "guide") parts.push('<span class="g">guía</span>');
-  const m = L.mask || {}; if (m.src && m.src !== "none") { const g = stack.find(x => x.id === m.src); parts.push("máscara: " + (m.src === "luma" ? "luz" : g ? layerName(g) : "—")); }
-  if (L.p.g) { const g = stack.find(x => x.id === L.p.g); if (g) parts.push("usa " + layerName(g)); }
+  const nameOf = id => { const g = stack.find(x => x.id === id); return g ? esc(layerName(g)) : "—"; };
+  if (L.type === "group") { const n = blockLen(stack, idx(L.id)) - 1; parts.push(n + (n === 1 ? " capa" : " capas")); }
+  if (L.inp && L.inp !== "prev" && !(L.inp === "orig" && DEFS[L.type].kind === "ml")) parts.push("lee " + (L.inp === "orig" ? "el original" : L.inp === "fb" ? "el cuadro anterior" : nameOf(L.inp)));
+  const m = L.mask || {}; if (m.src && m.src !== "none") { const g = stack.find(x => x.id === m.src); parts.push("máscara: " + (m.src === "luma" ? "luz" : g ? esc(layerName(g)) : "—")); }
+  if (L.p.g) { const g = stack.find(x => x.id === L.p.g); if (g) parts.push("usa " + esc(layerName(g))); }
   if (L.out !== "guide" && L.blend !== "normal") parts.push((BLENDS.find(b => b[0] === L.blend) || ["", ""])[1].toLowerCase());
   if (L.out !== "guide" && L.op < 1) parts.push(Math.round(L.op * 100) + "%");
   const na = Object.keys(L.anim || {}).length; if (na) parts.push("∿ " + na);
@@ -379,7 +398,7 @@ function buildLayers() {
   const list = $("layerList"); list.innerHTML = "";
   if (!stack.length) { const p = document.createElement("p"); p.className = "note"; p.textContent = "Sin capas: la imagen sale tal cual. Agregá una abajo o elegí un look."; list.appendChild(p); }
   stack.forEach((L, i) => {
-    const r = document.createElement("div"); r.className = "lrow" + (L.on ? "" : " off") + (L.out === "guide" ? " guide" : "") + (L.id === selId ? " sel" : ""); r.dataset.id = L.id;
+    const r = document.createElement("div"); r.className = "lrow" + (L.type === "group" ? " grp" : L.grp ? " in" : "") + (L.on ? "" : " off") + (L.out === "guide" ? " guide" : "") + (L.id === selId ? " sel" : ""); r.dataset.id = L.id;
     r.innerHTML = `<span class="handle" aria-label="Arrastrar para reordenar">≡</span><button class="eye" aria-label="Mostrar u ocultar">${L.on ? "●" : "○"}</button>
       <button class="lmain"><b></b><small>${layerSummary(L)}</small></button><span class="ms"></span>
       <button class="mv dup" aria-label="Duplicar" title="Duplicar">⧉</button><button class="mv up" aria-label="Subir">▲</button><button class="mv dn" aria-label="Bajar">▼</button>`;
@@ -399,10 +418,18 @@ function refreshLayerTimes() {
     if (el) { el.textContent = ms != null && ms >= 1 ? Math.round(ms) + " ms" : ""; el.classList.toggle("slow", ms > 30); } }
 }
 // copia la capa (con sus parámetros, animaciones, mezcla y máscara) justo debajo; la copia arranca con el mismo efecto
-function dupLayer(L, open = true) { const c = cloneLayer(L); stack.splice(idx(L.id) + 1, 0, c); commit(); changed(true); if (open) openEditor(c.id); toast("Capa duplicada: " + layerName(c), 1400); }
-function moveLayer(a, b) { if (b < 0 || b >= stack.length || a === b) return; const [L] = stack.splice(a, 1); stack.splice(b, 0, L); fixGuideRefs(); commit(); changed(true); }
+function dupLayer(L, open = true) {
+  const at = idx(L.id), n = blockLen(stack, at); let c;
+  if (L.type === "group") { // el grupo entero, con las referencias internas apuntando a las copias
+    const src = stack.slice(at, at + n), cp = src.map(cloneLayer); let j = JSON.stringify(cp); src.forEach((q, k) => { j = j.split(q.id).join(cp[k].id); }); const bl = JSON.parse(j); bl.slice(1).forEach((q, k) => q.name = src[k + 1].name); stack.splice(at + n, 0, ...bl); c = bl[0];
+  } else { c = cloneLayer(L); stack.splice(at + 1, 0, c); }
+  commit(); changed(true); if (open) openEditor(c.id); toast("Capa duplicada: " + layerName(c), 1400); }
+function moveLayer(a, b) { if (!moveRow(stack, a, b)) return; fixGuideRefs(); commit(); changed(true); }
 // si una capa queda arriba de la guía que usaba, la referencia ya no vale
-function fixGuideRefs() { stack.forEach((L, i) => { const ok = new Set(guidesBefore(i).map(g => g.id)); if (L.p.g && !ok.has(L.p.g)) L.p.g = ""; if (L.p.g2 && !ok.has(L.p.g2)) L.p.g2 = ""; if (L.mask && L.mask.src !== "none" && L.mask.src !== "luma" && !ok.has(L.mask.src)) L.mask.src = "none"; }); }
+function fixGuideRefs() { stack.forEach((L, i) => { const ok = new Set(guidesBefore(i).map(g => g.id)); if (L.p.g && !ok.has(L.p.g)) L.p.g = ""; if (L.p.g2 && !ok.has(L.p.g2)) L.p.g2 = ""; if (L.mask && L.mask.src !== "none" && L.mask.src !== "luma" && !ok.has(L.mask.src)) L.mask.src = "none";
+  if (L.inp && !["prev", "orig", "fb"].includes(L.inp) && !stack.slice(0, i).some(x => x.id === L.inp)) L.inp = "prev";
+  for (const k in L.anim || {}) { const a = L.anim[k]; if (!a || !a.src) continue; const [t, id] = (a.of || "").split(":"), up = x => stack.slice(0, i).some(q => q.id === x);
+    if ((a.src === "map" && !ok.has(a.id)) || (a.src === "val" && ((t === "avg" && !ok.has(id)) || (t === "blob" && !up(id)) || (t === "mac" && L.grp !== id)))) delete L.anim[k]; } }); }
 function dragHandle(h, row, i) {
   h.addEventListener("pointerdown", e => {
     e.preventDefault(); h.setPointerCapture(e.pointerId); row.classList.add("dragging"); let to = i;
@@ -427,7 +454,7 @@ function openCatalog() {
     for (const [type, d] of Object.entries(DEFS)) { if (d.cat !== cat) continue;
       const b = document.createElement("button"); b.className = "catitem" + (d.guide ? " guide" : ""); b.innerHTML = "<b></b><small></small>";
       b.querySelector("b").textContent = d.name; b.querySelector("small").textContent = d.desc + (d.video ? "" : "") + (d.kind === "ml" ? " · IA" : "");
-      b.addEventListener("click", () => { const L = newLayer(type); const at = selIdBefore != null && idx(selIdBefore) >= 0 ? idx(selIdBefore) + 1 : isGuideType(type) ? 0 : stack.length; /* las guías van arriba: las usan las capas de abajo */ stack.splice(at < 0 ? stack.length : at, 0, L); commit(); changed(true); openEditor(L.id); });
+      b.addEventListener("click", () => { const L = newLayer(type); const at = selIdBefore != null && idx(selIdBefore) >= 0 ? idx(selIdBefore) + 1 : isGuideType(type) ? 0 : stack.length; /* las guías van arriba: las usan las capas de abajo */ const before = stack[(at < 0 ? stack.length : at) - 1]; if (before && selIdBefore != null) { if (before.type === "group") L.grp = before.id; else if (before.grp) L.grp = before.grp; } stack.splice(at < 0 ? stack.length : at, 0, L); fixGroups(stack); commit(); changed(true); openEditor(L.id); });
       g.appendChild(b); }
   }
   const n = document.createElement("p"); n.className = "note"; n.innerHTML = "Las <em>guías</em> calculan un mapa (distancia, movimiento, personas, luz o color, bordes, degradado) que no se ve: lo usan las capas de abajo como máscara, para ordenar píxeles o para detectar manchas. Cualquier capa (por ejemplo un glitch) también puede pasar a ser guía."; c.appendChild(n);
@@ -474,7 +501,7 @@ function closeEditor() { selIdBefore = selId; selId = null; catalogOpen = false;
 
 // ---------- editor de una capa ----------
 const ANIM_SHAPES = [["sin", "Seno"], ["tri", "Triángulo"], ["saw", "Rampa"], ["sq", "Cuadrada"], ["noise", "Ruido"], ["step", "Saltos"]];
-const FMT = { ev: v => (v > 0 ? "+" : "") + v.toFixed(2) + " EV", pm: v => (v > 0 ? "+" : "") + Math.round(v * 100), pm3: v => (v > 0 ? "+" : "") + (v * 100).toFixed(1) + "%", deg: v => Math.round(v) + "°",
+const FMT = { ev: v => (v > 0 ? "+" : "") + v.toFixed(2) + " EV", pm: v => (v > 0 ? "+" : "") + Math.round(v * 100), pm3: v => (v > 0 ? "+" : "") + (v * 100).toFixed(1) + "%", deg: v => Math.round(v) + "°", deg1: v => (+v).toFixed(1) + "°", sides: v => v < 2 ? "no" : Math.round(v) + " lados",
   px: v => v.toFixed(1) + " px", x: v => v.toFixed(2) + "×", int: v => String(Math.round(v)), fr: v => Math.round(v) + " cuadros", f30: v => v < 0.5 ? "no" : (v / 30).toFixed(2) + " s", frN: v => v <= 1 ? "todos" : Math.round(v) + " cuadros",
   pct: v => Math.round(v * 100) + "%", sec: v => v.toFixed(2).replace(/0$/, "") + " s", bands: v => v <= 1 ? "continuo" : Math.round(v) + "", pct2: v => (v * 100).toFixed(2) + "%", hz: v => v.toFixed(2) + " Hz" };
 const fmtVal = (d, v) => d.f && FMT[d.f] ? FMT[d.f](+v) : d.isf && (d.min < 0 || d.max > 1) ? (+v).toFixed(Math.abs(d.max - d.min) >= 20 ? 0 : Math.abs(d.max - d.min) >= 2 ? 1 : 3) : Math.round(v * 100) + "%";
@@ -515,14 +542,16 @@ function openEditor(id) {
       lab.firstChild.textContent = pd.l; const val = lab.querySelector("b"), ab = lab.querySelector(".animbtn");
       const inp = document.createElement("input"); inp.type = "range"; inp.min = pd.min; inp.max = pd.max; inp.step = pd.step; inp.value = L.p[pd.k]; if (pd.hue) inp.className = "hue";
       const paint = () => { paintRange(inp); val.textContent = fmtVal(pd, inp.value); }; paint();
-      inp.addEventListener("input", () => { L.p[pd.k] = +inp.value; paint(); persist(); dirty = true; lookName = ""; });
+      inp.addEventListener("input", () => { L.p[pd.k] = +inp.value; const an = L.anim[pd.k]; if (an && an.src === "keys") { pauseForKeys(); setKey(an, keyTime(), +inp.value); drawKeys && drawKeys(); } paint(); persist(); dirty = true; lookName = ""; });
       inp.addEventListener("change", () => { commit(); syncWhen(); });
       row.append(lab, inp);
       if (pd.hint) { const h = document.createElement("div"); h.className = "hintx"; h.textContent = pd.hint; row.appendChild(h); }
       if (pd.hue) { const pb = document.createElement("button"); pb.className = "act ghost"; pb.textContent = "Tomar color de la imagen"; pb.style.alignSelf = "flex-start";
         pb.addEventListener("click", () => { picking = { type: "color", id: L.id, k: pd.k }; if (!video.paused) video.pause(); hint("Tocá el color a seguir", 0); }); row.appendChild(pb); }
-      const box = document.createElement("div"); row.appendChild(box);
-      const drawAnim = () => { box.innerHTML = ""; const a = L.anim[pd.k]; ab.classList.toggle("on", !!a); if (!a) return; box.className = "animbox";
+      let drawKeys = null; const box = document.createElement("div"); row.appendChild(box);
+      const drawAnim = () => { box.innerHTML = ""; const a = L.anim[pd.k]; ab.classList.toggle("on", !!a); drawKeys = null; if (!a) { box.className = ""; return; } box.className = "animbox";
+        drawKeys = sourceBox(box, L, pd, inp, paint, () => drawAnim(), guides);
+        if (a.src) return;
         const ch = document.createElement("div"); ch.className = "chips"; for (const [v, l] of ANIM_SHAPES) { const b = chipEl(l, a.s === v); b.addEventListener("click", () => { a.s = v; commit(); dirty = true; drawAnim(); }); ch.appendChild(b); }
         box.appendChild(ch);
         for (const [k, l, mn, mx, st, f] of [["f", "Velocidad", 0.02, 4, 0.01, v => v.toFixed(2) + " Hz"], ["a", "Amplitud", 0, 1, 0.01, v => Math.round(v * 100) + "%"], ["p", "Fase", 0, 1, 0.01, v => Math.round(v * 360) + "°"]]) {
@@ -558,6 +587,14 @@ function openEditor(id) {
       else if (pd.hint) { const h = document.createElement("div"); h.className = "hintx"; h.textContent = pd.hint; row.appendChild(h); }
     }
     ed.appendChild(row);
+  }
+  // entrada: de dónde lee la capa
+  if (L.type !== "group") {
+    const s = document.createElement("div"); s.className = "sec"; s.textContent = "Entrada · qué imagen lee"; ed.appendChild(s); const c = document.createElement("div"); c.className = "chips";
+    const opts = [["prev", "Lo de arriba"], ["orig", "El original"], ...(DEFS[L.type].kind === "ml" ? [] : [["fb", "Cuadro anterior"]]), ...stack.slice(0, i).filter(x => x.id !== L.id && !(x.type === "group" && L.grp === x.id)).map(x => [x.id, layerName(x)])];
+    const h = document.createElement("div"); h.className = "hintx"; const why = () => h.textContent = L.inp === "fb" ? "Feedback: lee el resultado final del cuadro anterior. Bajá la opacidad para que se vaya desvaneciendo." : L.inp === "orig" ? "Lee la imagen sin capas." : (L.inp || "prev") === "prev" ? "Lo normal: lee el resultado de las capas de arriba." : "Lee el resultado de esa capa y lo mezcla sobre lo de arriba.";
+    for (const [v, l] of opts) { const b = chipEl(l, (L.inp || "prev") === v); const g = stack.find(x => x.id === v); if (g && g.out === "guide") b.classList.add("guide"); b.addEventListener("click", () => { L.inp = v; [...c.children].forEach(x => x.setAttribute("aria-pressed", String(x === b))); why(); if (v === "fb" && item() && item().kind === "img") { photoPlay = true; photoT0 = now(); } R.reset(); commit(); changed(); }); c.appendChild(b); }
+    why(); ed.append(c, h);
   }
   // mezcla
   const outGuide = L.out === "guide";
@@ -596,15 +633,20 @@ function openEditor(id) {
   ed.appendChild(ch4);
   if (outGuide) { const vg = document.createElement("button"); vg.className = "sw"; vg.setAttribute("role", "switch"); vg.setAttribute("aria-checked", String(viewGuide === L.id)); vg.innerHTML = "<span>Ver la guía en la vista previa</span><i></i>";
     vg.addEventListener("click", () => { viewGuide = viewGuide === L.id ? null : L.id; vg.setAttribute("aria-checked", String(viewGuide === L.id)); dirty = true; }); ed.appendChild(vg);
-    const users = stack.filter(x => x.p.g === L.id || x.p.g2 === L.id || (x.mask && x.mask.src === L.id)).map(layerName);
+    const users = stack.filter(x => x.p.g === L.id || x.p.g2 === L.id || x.inp === L.id || Object.values(x.anim || {}).some(q => q && (q.id === L.id || (q.of || "").includes(L.id))) || (x.mask && x.mask.src === L.id)).map(layerName);
     const un = document.createElement("p"); un.className = "note"; un.textContent = users.length ? "La usan: " + users.join(", ") + "." : "Ninguna capa la usa todavía: elegila como guía o máscara en una capa de abajo."; ed.appendChild(un); }
   // acciones
   const acts = document.createElement("div"); acts.className = "acts"; acts.style.marginTop = "8px";
   const dup = document.createElement("button"); dup.className = "act ghost"; dup.textContent = "Duplicar"; dup.addEventListener("click", () => dupLayer(L));
-  const rm = document.createElement("button"); rm.className = "act danger"; rm.textContent = "Eliminar"; rm.addEventListener("click", () => { stack.splice(idx(L.id), 1); fixGuideRefs(); if (viewGuide === L.id) viewGuide = null; commit(); closeEditor(); changed(true); });
+  const rm = document.createElement("button"); rm.className = "act danger"; rm.textContent = "Eliminar"; rm.addEventListener("click", () => { stack.splice(idx(L.id), blockLen(stack, idx(L.id))); fixGroups(stack); fixGuideRefs(); if (viewGuide === L.id) viewGuide = null; commit(); closeEditor(); changed(true); });
   const up = document.createElement("button"); up.className = "act ghost"; up.textContent = "▲ Subir"; up.addEventListener("click", () => { moveLayer(idx(L.id), idx(L.id) - 1); openEditor(L.id); });
   const dn = document.createElement("button"); dn.className = "act ghost"; dn.textContent = "▼ Bajar"; dn.addEventListener("click", () => { moveLayer(idx(L.id), idx(L.id) + 1); openEditor(L.id); });
-  acts.append(dup, up, dn, rm); ed.appendChild(acts);
+  const gb = document.createElement("button"); gb.className = "act ghost"; gb.textContent = L.type === "group" ? "Desagrupar" : L.grp ? "Sacar del grupo" : "Agrupar con la de abajo";
+  gb.addEventListener("click", () => {
+    if (L.type === "group") { stack.splice(idx(L.id), 1); fixGroups(stack); fixGuideRefs(); commit(); closeEditor(); changed(true); return; }
+    if (L.grp) { const at = idx(L.id), g = L.grp; delete L.grp; stack.splice(at, 1); let e = stack.findIndex(x => x.id === g); e += blockLen(stack, e); stack.splice(e, 0, L); fixGroups(stack); fixGuideRefs(); commit(); changed(true); openEditor(L.id); return; }
+    const G2 = newLayer("group"); groupWith(stack, idx(L.id), G2); commit(); changed(true); openEditor(G2.id); toast("Grupo armado. Para sumar otra capa, subila hasta que entre.", 3500); });
+  acts.append(dup, up, dn, gb, rm); ed.appendChild(acts);
   const syncWhen = () => { for (const [row, w] of rows) row.hidden = !whenOk(w, L.p); };
   syncWhen(); refreshEditorStatus();
   $("layerListBox").hidden = true; $("catalog").hidden = true; ed.hidden = false; $("panel-layers").scrollTop = 0;
@@ -615,6 +657,51 @@ function refreshEditorStatus() {
   el.textContent = m.state === "ready" ? "Modelo listo en " + (m.ep === "webgpu" ? "GPU" : "CPU") + " · " + Math.round(m.ms) + " ms por cuadro." : m.state === "error" ? "Error del modelo: " + m.err :
     m.state === "idle" ? "El modelo (" + ML.MODELS[key].mb + " MB) se baja la primera vez que se usa." : "Preparando el modelo…";
   const mc = $("edMaps"); if (mc) { const n = R.mapCount(L.type === "g_depth" ? "d" : "s"); mc.textContent = L.p.cache === false ? "Sin guardar: se calcula cada vez." : n ? n + (n === 1 ? " mapa guardado" : " mapas guardados") : "Todavía no hay mapas guardados."; }
+}
+
+function pauseForKeys() { const it = item(); if (!it) return; if (it.kind === "vid") { if (!video.paused) video.pause(); } else if (photoPlay && hasAnim()) { photoStop = keyTime(); photoPlay = false; syncUI(); } }
+function goTime(t) { const it = item(); if (!it) return; pauseForKeys(); if (it.kind === "vid") { video.currentTime = clamp(t + 0.001, 0, it.dur); } else photoStop = t; dirty = true; syncUI(); }
+// deslizador suelto con rótulo, para los paneles armados por código
+function miniRange(box, label, get, set, mn, mx, st, f) {
+  const r = document.createElement("div"); r.className = "row"; r.innerHTML = '<div class="lab"><span></span><b></b></div>'; r.querySelector("span").textContent = label;
+  const i = document.createElement("input"); i.type = "range"; i.min = mn; i.max = mx; i.step = st; i.value = get(); const p = () => { paintRange(i); r.querySelector("b").textContent = f(+i.value); }; p();
+  i.addEventListener("input", () => { set(+i.value); p(); dirty = true; lookName = ""; persist(); }); i.addEventListener("change", commit); r.appendChild(i); box.appendChild(r); return r;
+}
+// qué mueve un control: onda, mapa, valor o keyframes. Devuelve cómo redibujar los keyframes (o null)
+function sourceBox(box, L, pd, inp, paint, redraw, guides) {
+  const a = L.anim[pd.k], maps = mapKeys(L.type).includes(pd.k), kind = a.src || "wave", i = idx(L.id), above = stack.slice(0, i), set = o => { L.anim[pd.k] = o; commit(); changed(); redraw(); };
+  const fresh = { lo: pd.min, hi: pd.max, g: 1 };
+  const ch = document.createElement("div"); ch.className = "chips srcs";
+  const add = (el, l, on, fn, guide) => { const b = chipEl(l, on); if (guide) b.classList.add("guide"); b.addEventListener("click", fn); el.appendChild(b); return b; };
+  const say = t => { const h = document.createElement("div"); h.className = "hintx"; h.textContent = t; box.appendChild(h); };
+  add(ch, "Onda", kind === "wave", () => { set({ s: "sin", f: 0.25, a: 0.4, p: 0 }); if (item() && item().kind === "img") { photoPlay = true; photoT0 = now(); } });
+  if (maps) add(ch, "Mapa", kind === "map", () => guides.length ? set({ src: "map", id: guides[guides.length - 1].id, ...fresh }) : toast("Poné antes una guía (Profundidad, Personas, Bordes…) arriba de esta capa.", 4000), true);
+  add(ch, "Valor", kind === "val", () => set({ src: "val", of: L.grp ? "mac:" + L.grp + ":m1" : "clip", ...fresh, sm: 0.5 }));
+  add(ch, "Keyframes", kind === "keys", () => { pauseForKeys(); set({ src: "keys", k: [[+keyTime().toFixed(3), +L.p[pd.k]]], e: "smooth" }); });
+  box.appendChild(ch);
+  if (kind === "map" || kind === "val") {
+    const c2 = document.createElement("div"); c2.className = "chips"; box.appendChild(c2);
+    if (kind === "map") for (const g of guides) add(c2, layerName(g), a.id === g.id, () => set({ ...a, id: g.id }), true);
+    else { const opt = (of, l, g) => add(c2, l, a.of === of, () => set({ ...a, of }), g);
+      if (L.grp) for (const n of [1, 2, 3]) opt("mac:" + L.grp + ":m" + n, "Control " + n + " del grupo");
+      for (const [v, l] of VALUES) if (v === "clip" || (item() && item().kind === "vid")) opt(v, l);
+      for (const g of guides) opt("avg:" + g.id, "Cuánto ocupa: " + layerName(g), true);
+      for (const b of above) if (b.type === "blobs") for (const [v, l] of BLOB_VALUES) opt("blob:" + b.id + ":" + v, layerName(b) + ": " + l); }
+    const dark = kind === "map" ? "En lo oscuro" : "Con señal en 0", light = kind === "map" ? "En lo claro" : "Con señal en 1";
+    miniRange(box, dark, () => a.lo, v => a.lo = v, pd.min, pd.max, pd.step, v => fmtVal(pd, v)); miniRange(box, light, () => a.hi, v => a.hi = v, pd.min, pd.max, pd.step, v => fmtVal(pd, v));
+    miniRange(box, "Curva", () => a.g || 1, v => a.g = v, 0.25, 4, 0.05, v => v.toFixed(2) + "×"); if (kind === "val") miniRange(box, "Suavizado", () => a.sm || 0, v => a.sm = v, 0, 1, 0.01, v => Math.round(v * 100) + "%");
+    say(kind === "map" ? "El control cambia en cada punto de la imagen según la guía. En Profundidad, claro es cerca." : "Un número por cuadro mueve el control entre esos dos valores.");
+  }
+  let drawKeys = null;
+  if (kind === "keys") {
+    const c3 = document.createElement("div"); c3.className = "chips"; const c4 = document.createElement("div"); c4.className = "chips"; box.append(c3, c4);
+    drawKeys = () => { c3.innerHTML = ""; for (const [t, v] of a.k) add(c3, "◆ " + fmtS(t) + " · " + fmtVal(pd, v), Math.abs(t - keyTime()) < KEY_TOL, () => { goTime(t); inp.value = L.p[pd.k] = v; paint(); setTimeout(drawKeys, 120); });
+      add(c3, "◆ Quitar", false, () => { const n = a.k.length; dropKey(a, keyTime()); if (a.k.length === n) { toast("Tocá un ◆ para ir a él y después Quitar.", 2500); return; } if (!a.k.length) { set(undefined); delete L.anim[pd.k]; commit(); redraw(); return; } commit(); dirty = true; drawKeys(); }); };
+    drawKeys(); for (const [v, l] of [["smooth", "Suave"], ["lin", "Recta"], ["step", "Salto"]]) add(c4, l, (a.e || "smooth") === v, () => set({ ...a, e: v }));
+    say("Andá a otro momento y mové el control de arriba: se agrega un keyframe solo.");
+  }
+  if (kind !== "wave") { const rm = document.createElement("button"); rm.className = "act ghost"; rm.textContent = "Quitar"; rm.style.alignSelf = "flex-start"; rm.addEventListener("click", () => { delete L.anim[pd.k]; commit(); changed(); redraw(); }); box.appendChild(rm); }
+  return drawKeys;
 }
 
 // ---------- encuadre ----------
@@ -727,7 +814,7 @@ $("shutter").addEventListener("click", async () => {
     const st = stamp(), rawFile = new File([rawBlob], "camara-" + st + "-original.jpg", { type: "image/jpeg", lastModified: Date.now() });
     const bmp = await createImageBitmap(raw), pit = { id: uid(), kind: "img", file: rawFile, name: rawFile.name, bitmap: bmp, w: it.w, h: it.h, crop: { ...it.crop }, trim: [0, 1], meta: { date: new Date() } };
     const out = await renderPhoto(pit, "turing-camara-" + st + ".jpg");
-    items.push(pit); makeThumb(pit);
+    items.push(pit); makeThumb(pit); ensureProject();
     showResult([out], false, " El original quedó en la tira para volver a editarlo.");
   } catch (e) { console.error(e); toast("No se pudo sacar la foto: " + e.message); }
   busy = false; R.reset(); dirty = true;
@@ -762,7 +849,7 @@ const toBlob = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
 async function renderPhoto(it, name) {
   const [W, H] = outSize(it, G.fmt, G.size); R.reset();
   const st = E.sourceTex(null, it.w, it.h); E.upload(st, it.bitmap);
-  const tex = await R.render({ srcTex: st, srcW: it.w, srcH: it.h, view: viewAt(it, 0, G.fmt, G.fps), W, H, stack, t: 0, frame: 0, fps: G.fps, animating: false, sync: true, still: true, srcKey: "exp:" + it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: 0, cutMask: t => cutMaskAt(it, t), cutRev: it.cut ? it.cut.rev : 0, frameKey: "exp", meta: it.meta });
+  const tex = await R.render({ srcTex: st, srcW: it.w, srcH: it.h, view: viewAt(it, 0, G.fmt, G.fps), W, H, stack, t: 0, frame: 0, fps: G.fps, animating: false, sync: true, still: true, ...sigInfo(it, viewAt(it, 0, G.fmt, G.fps), 0, 0, W, H), srcKey: "exp:" + it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: 0, cutMask: t => cutMaskAt(it, t), cutRev: it.cut ? it.cut.rev : 0, frameKey: "exp", meta: it.meta });
   E.present(tex); const blob = await toBlob(E.canvas, "image/jpeg", 0.95); E.destroy(st); R.reset(); srcKey = null;
   return new File([blob], name || "turing-" + baseName(it) + "-" + stamp() + ".jpg", { type: "image/jpeg" });
 }
@@ -788,7 +875,7 @@ async function renderVideo(it, kind) {
   const step = async (groupTimes) => {
     const srcT = groupTimes[0], v = viewAt(it, srcT, G.fmt, G.fps), dense = kind === "draft" ? 2 : 1;
     const tex = await R.render({ srcTex: isPhoto ? photoTex : texs[0], srcW: isPhoto ? it.w : dw, srcH: isPhoto ? it.h : dh, view: isPhoto ? v : scaleV(v), W, H, stack, t: i / fps, tSrc: srcT - a0, frame: i, fps,
-      animating: true, sync: true, mlEvery: dense, isVideo: !isPhoto, still: false, srcKey: "exp", mapSrc: it.id, mapT: isPhoto ? 0 : srcT, cutMask: t => cutMaskAt(it, t), cutRev: it.cut ? it.cut.rev : 0, frameKey: "exp:" + i, meta: it.meta,
+      animating: true, ...sigInfo(it, v, isPhoto ? 0 : srcT, i / fps, W, H), sync: true, mlEvery: dense, isVideo: !isPhoto, still: false, srcKey: "exp", mapSrc: it.id, mapT: isPhoto ? 0 : srcT, cutMask: t => cutMaskAt(it, t), cutRev: it.cut ? it.cut.rev : 0, frameKey: "exp:" + i, meta: it.meta,
       subframes: groupTimes.slice(1).map((tt, q) => ({ tex: texs[q + 1], view: scaleV(viewAt(it, tt, G.fmt, G.fps)) })),
       pickDets: isPhoto ? null : pickFn(it, srcT), post: isPhoto ? null : (x, w, h) => drawMarker(x, w, h, it, v, srcT, G.fps, markerColor()) });
     E.present(tex); await writer.add(i); if (i % 3 === 0) mirrorProg();
@@ -891,7 +978,8 @@ function syncUI() {
   $("tabVideo").hidden = !isVid; if (!isVid && activeTab === "video") activeTab = "looks";
   document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === activeTab)));
   const editing = !!ED.editMode; menv.fps = G.fps; menv.fmt = G.fmt;
-  for (const t of ["looks", "layers", "frame", "video", "settings"]) $("panel-" + t).hidden = editing || t !== activeTab;
+  if (activeTab === "project") drawProject();
+  for (const t of ["looks", "layers", "frame", "video", "project", "settings"]) $("panel-" + t).hidden = editing || t !== activeTab;
   $("panel-edit").hidden = !editing; $("edView").hidden = !editing; if (editing) ED.edSync();
   document.querySelectorAll(".look").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.name === lookName)));
   $("camBtn").querySelector(".tx").textContent = mode === "cam" ? "Salir" : "Cámara"; $("camBtn").classList.toggle("on", mode === "cam");
@@ -903,6 +991,8 @@ function syncUI() {
   chipRow($("sizeChips"), [[1080, "Instagram (1080)"], [2160, "Alta (2160)"]], () => G.size, v => G.size = +v);
   chipRow($("fpsChips"), [[24, "24"], [30, "30"], [60, "60"]], () => G.fps, v => G.fps = +v);
   chipRow($("qualChips"), [["auto", "Auto"], ["fast", "Rápida"], ["normal", "Normal"], ["max", "Máxima"]], () => G.prev, v => G.prev = v);
+  chipRow($("bitChips"), [[8, "8 bits"], [16, "16 bits"]], () => G.bits, v => { G.bits = +v; setBits(); R.reset(); });
+  $("bitNote").textContent = E.floatRT ? "16 bits evita las bandas en degradados cuando apilás varias correcciones. Usa el doble de memoria: conviene en teléfonos potentes y en la computadora." : "Esta placa de video no permite 16 bits: se usa 8.";
   chipRow($("zresChips"), [["ask", "Fija (botón Afinar)"], ["auto", "Automática"]], () => G.zres, v => { G.zres = v; Z.setAuto(v === "auto"); });
   $("zresNote").innerHTML = G.zres === "auto" ? "Al ampliar, la vista se vuelve a dibujar sola con más píxeles (puede trabar el teléfono con efectos pesados)." : "Al hacer zoom la vista no cambia de resolución, así que se mueve fluida (se ve más pixelada). Cuando quieras nitidez tocá <em>Afinar</em>: dibuja una vez con la resolución del zoom actual. <em>Fit</em> vuelve a la resolución normal.";
   chipRow($("epChips"), [["auto", "Auto"], ["webgpu", "GPU (WebGPU)"], ["wasm", "CPU"]], () => G.ep, v => { G.ep = ML.settings.ep = v; ML.resetModels(); R.reset(); });
@@ -917,6 +1007,53 @@ function syncUI() {
   }
   $("verNote").textContent = "Turing Studio " + VERSION + " · ONNX Runtime " + ML.ORT_VER + (self.crossOriginIsolated ? " · aislamiento activo (IA multinúcleo)" : "");
 }
+
+// ---------- proyectos ----------
+let proj = null, saveT = 0, saving = null, saveMsg = "", saveAgain = false; // proj: { id, name, created }
+const defName = () => { const d = new Date(), z = n => String(n).padStart(2, "0"); return (items[0] ? items[0].name.replace(/\.[^.]+$/, "").slice(0, 24) + " · " : "Proyecto · ") + z(d.getDate()) + "/" + z(d.getMonth() + 1) + " " + z(d.getHours()) + ":" + z(d.getMinutes()); };
+function ensureProject() { if (!proj) proj = { id: uid() + uid(), name: defName(), created: Date.now() }; touch(); }
+const projState = () => ({ G: { fmt: G.fmt, size: G.size, fps: G.fps, pdur: G.pdur }, stack, lookName, cur: Math.max(0, cur) });
+function touch(ms = 1500) { if (!proj) return; clearTimeout(saveT); saveT = setTimeout(saveProject, ms); }
+async function saveProject() {
+  if (!proj || !items.length) return; if (busy || ED.isRunning()) return touch(2000); if (saving) { saveAgain = true; return saving; }
+  const p = proj; saving = (async () => {
+    try { const r = await P.save(p, items.slice(), projState()); const d = new Date(r.updated); saveMsg = "Guardado " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") + "." + (r.missing ? " " + r.missing + (r.missing === 1 ? " archivo no entra acá" : " archivos no entran acá") + ": al volver te va a pedir el original." : ""); }
+    catch (e) { console.warn(e); saveMsg = "No se pudo guardar: " + (e && e.name === "QuotaExceededError" ? "no queda espacio en el teléfono." : e.message || e); }
+  })(); await saving; saving = null; if ($("projState")) $("projState").textContent = saveMsg; if (saveAgain) { saveAgain = false; touch(300); }
+}
+addEventListener("pointerup", () => touch()); document.addEventListener("visibilitychange", () => { if (document.hidden && proj) { clearTimeout(saveT); saveProject(); } });
+async function clearSession() { if (proj) { clearTimeout(saveT); while (saving) await saving; await saveProject(); } if (mode === "cam") stopCamera(); video.pause(); cur = -1; for (const it of items) { if (it.bitmap) it.bitmap.close(); if (it.url) URL.revokeObjectURL(it.url); } items.length = 0; proj = null; video.removeAttribute("src"); srcKey = null; R.reset(); }
+async function loadProject(rec, its) {
+  await clearSession(); items.push(...its); proj = { id: rec.id, name: rec.name, created: rec.created || Date.now() };
+  for (const k of ["fmt", "size", "fps", "pdur"]) if (rec.G && rec.G[k] != null) G[k] = rec.G[k]; menv.fps = G.fps; menv.fmt = G.fmt;
+  stack = fixGroups((rec.stack || []).map(normalizeLayer).filter(Boolean)); lookName = rec.lookName || ""; selId = null; viewGuide = null; hist.length = 0; hist.push(JSON.stringify(stack)); hpos = 0; syncHist(); closeEditor();
+  renderStrip(); const i = clamp(rec.cur | 0, 0, items.length - 1), ok = items[i] && items[i].file ? i : items.findIndex(x => x.file); if (ok >= 0) await select(ok); else if (items.length) askLost(items[i], i);
+  $("strip").hidden = items.length < 2 && ok >= 0; persist(); changed(true); syncUI();
+}
+async function openProject(id) { if (busy || ED.editMode) return; try { const { rec, items: its } = await P.open(id); await loadProject(rec, its); toast("Proyecto: " + rec.name, 1800); } catch (e) { console.error(e); toast("No se pudo abrir: " + (e.message || e), 5000); } }
+async function importProject(f) { if (busy || ED.editMode) return; try { const { rec, items: its } = await P.fromFile(f); await loadProject(rec, its); await saveProject(); toast("Proyecto importado: " + rec.name, 2500); } catch (e) { console.error(e); toast("No se pudo abrir el proyecto: " + (e.message || e), 6000); } }
+// falta la foto o el video (era muy grande para guardarlo, o el proyecto se compartió sin archivos)
+function askLost(it, i) { const f = it.lost || {}; choose("Falta un archivo", "Este proyecto usa “" + (f.name || it.name) + "”" + (f.size ? " (" + (f.size / 1048576).toFixed(0) + " MB)" : "") + " y no está guardado acá. Buscalo en el teléfono y sigue todo como estaba: trackeo, recortes y encuadre.", [["Buscar el archivo", () => { relink = { it, i }; $("relink").click(); }]]); }
+let relink = null;
+$("relink").addEventListener("change", async e => { const f = e.target.files[0]; e.target.value = ""; if (!f || !relink) return; const { it, i } = relink; relink = null; const vid = f.type.startsWith("video") || /\.(mp4|mov|webm|m4v)$/i.test(f.name);
+  if (vid !== (it.kind === "vid")) { toast("Ese archivo es " + (vid ? "un video" : "una foto") + " y hacía falta " + (it.kind === "vid" ? "un video." : "una foto."), 4000); return; }
+  const same = !it.lost || it.lost.size === f.size; it.file = f; it.stored = null; await select(i); touch(300); toast(same ? "Archivo recuperado." : "Ojo: no es el mismo archivo. El trackeo y los recortes pueden no coincidir.", same ? 1800 : 6000); });
+const mb = b => b > 1e9 ? (b / 1073741824).toFixed(1) + " GB" : Math.max(1, Math.round(b / 1048576)) + " MB";
+async function drawProject() {
+  const nm = $("projName"); if (document.activeElement !== nm) nm.value = proj ? proj.name : ""; $("projBox").hidden = !proj; $("projNone").hidden = !!proj; $("projState").textContent = saveMsg || "Se guarda solo mientras trabajás.";
+  let l = []; try { l = await P.list(); } catch (e) { $("projState").textContent = "Este navegador no deja guardar proyectos (¿modo incógnito?)."; }
+  const box = $("projList"); box.innerHTML = ""; const tot = l.reduce((a, b) => a + b.bytes, 0); $("projTot").textContent = l.length ? l.length + (l.length === 1 ? " proyecto" : " proyectos") + " · " + mb(tot) : "Todavía no hay proyectos guardados.";
+  for (const p of l) { const r = document.createElement("div"); r.className = "lrow proj" + (proj && proj.id === p.id ? " sel" : ""); const d = new Date(p.updated);
+    r.innerHTML = '<span class="pth"></span><button class="lmain"><b></b><small></small></button><button class="mv" aria-label="Borrar proyecto">✕</button>'; if (p.thumb && /^data:image\//.test(p.thumb)) r.querySelector(".pth").style.backgroundImage = `url(${p.thumb})`;
+    r.querySelector("b").textContent = p.name; r.querySelector("small").textContent = d.toLocaleDateString("es-AR") + " " + d.toTimeString().slice(0, 5) + " · " + p.n + (p.n === 1 ? " archivo" : " archivos") + " · " + mb(p.bytes);
+    r.querySelector(".lmain").addEventListener("click", () => { if (!proj || proj.id !== p.id) openProject(p.id); });
+    r.querySelector(".mv").addEventListener("click", () => choose("Borrar proyecto", "“" + p.name + "” se borra de este equipo con sus copias de fotos y videos (" + mb(p.bytes) + "). Los originales de tu galería no se tocan.", [["Borrar", async () => { if (proj && proj.id === p.id) { clearTimeout(saveT); while (saving) await saving; proj = null; saveMsg = ""; for (const it of items) { it.stored = null; it.fid = null; } } await P.remove(p.id); drawProject(); showResume(); }]])); box.appendChild(r); }
+}
+$("projName").addEventListener("input", e => { if (proj) { proj.name = e.target.value.slice(0, 60) || defName(); touch(); } });
+$("projNew").addEventListener("click", async () => { if (busy) return; await clearSession(); saveMsg = ""; $("empty").hidden = false; $("expBtn").disabled = true; $("sub").textContent = "Capas para foto, video y cámara"; renderStrip(); activeTab = "looks"; syncUI(); showResume(); });
+for (const [id, media] of [["projFull", true], ["projLite", false]]) $(id).addEventListener("click", async () => { if (!proj) return; try { toast("Armando el archivo…", 1500); await saveProject(); const f = await P.toFile({ v: 1, ...proj, items: items.map(P.itemRecord), ...projState() }, items, media); download(new File([f], proj.name.replace(/[^\wáéíóúñÁÉÍÓÚÑ -]+/g, "").trim().replace(/\s+/g, "-") + ".turing", { type: "application/octet-stream" })); toast("Listo: " + mb(f.size) + ". Se abre con Abrir proyecto en otro equipo.", 4500); } catch (e) { console.error(e); toast("No se pudo armar el archivo: " + (e.message || e), 5000); } });
+$("projOpen").addEventListener("click", () => $("projFile").click()); $("projFile").addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if (f) importProject(f); });
+async function showResume() { try { const l = await P.list(), b = $("emptyResume"); b.hidden = !l.length; $("empty").classList.toggle("has", !!l.length); if (l.length) { b.textContent = "Seguir con " + l[0].name; b.onclick = () => openProject(l[0].id); } } catch { } }
 
 // ---------- compartir desde la galería, service worker ----------
 async function takeShared() {
@@ -935,8 +1072,8 @@ async function initSW() {
     else if (!navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", () => { if (!sessionStorage.getItem("turing-coi")) { sessionStorage.setItem("turing-coi", "1"); location.reload(); } }); }
 }
 buildLooks(); buildLayers(); syncUI(); syncHist();
-initSW().then(takeShared);
-if (/[?&]debug\b/.test(location.search)) window.__studio = { get stack() { return stack; }, set stack(s) { stack = s; changed(true); }, items, E, R, ML, G, get cur() { return cur; }, select, runExport, openEditor, openEdit: ED.openEdit, get editMode() { return ED.editMode; }, applyLook: n => applyLook(allLooks().find(l => l.name === n)), get busy() { return busy; } };
+initSW().then(takeShared); showResume();
+if (/[?&]debug\b/.test(location.search)) window.__studio = { get stack() { return stack; }, set stack(s) { stack = s; changed(true); }, items, E, R, ML, G, get cur() { return cur; }, P, get proj() { return proj; }, saveProject, openProject, importProject, loadProject, clearSession, select, runExport, openEditor, openEdit: ED.openEdit, get editMode() { return ED.editMode; }, applyLook: n => applyLook(allLooks().find(l => l.name === n)), get busy() { return busy; } };
 
 // ---------- escritorio: teclado, arrastrar y soltar, pegar y textos para mouse ----------
 const DESK = matchMedia("(hover: hover) and (pointer: fine)").matches;

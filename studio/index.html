@@ -159,6 +159,12 @@ input[type=text]{appearance:none;width:100%;background:rgba(232,226,210,.06);bor
 .lrow .ms{color:var(--muted);font-size:9px;font-variant-numeric:tabular-nums;min-width:34px;text-align:right}
 .lrow .ms.slow{color:var(--accent)}
 .lrow .mv{appearance:none;border:0;background:none;width:28px;height:34px;cursor:pointer;color:var(--muted);font-size:12px}
+.empty{overflow-y:auto;z-index:3} .empty.has .keys,.empty.has>p{display:none!important} .empty.has{gap:14px} .empty.has h1{font-size:34px} .empty.has .txt{flex-basis:100%;padding:14px 16px;line-height:1.2}
+@media (max-height:760px){.empty h1{font-size:34px}.empty{gap:12px;padding:12px 16px}.big{padding:13px 16px}}
+.lrow.grp{border-style:dashed;background:rgba(255,181,71,.05)} .lrow.in{margin-left:16px}
+.lrow.proj .pth{width:38px;height:38px;border-radius:6px;background:#15161a center/cover no-repeat;flex:none}
+.srcs{padding-bottom:4px;border-bottom:1px dashed var(--line)}
+.big.txt{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .edhead{display:flex;align-items:center;gap:8px}
 .edhead input{flex:1}
 .catgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
@@ -298,6 +304,7 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
     <p>Abrí fotos y videos (o compartilos desde la galería), o usá la cámara en vivo. Apilá capas de efectos, reordenalas y exportá para Instagram. Todo se procesa en tu teléfono.</p>
     <p class="desk-only keys">También podés soltar archivos acá o pegar una imagen con Ctrl+V.<br>Espacio: reproducir · ←/→: cuadro a cuadro (Shift: 1 s) · O: ver el original · +/−: zoom · 0: ajustar · F: pantalla completa · Ctrl+Z / Ctrl+Shift+Z: deshacer y rehacer · Ctrl+D: duplicar la capa abierta · Esc: cerrar</p>
     <div class="bigs">
+      <button class="big txt" id="emptyResume" hidden></button>
       <button class="big" id="emptyOpen"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-9 9"/></svg>Abrir</button>
       <button class="big" id="emptyCam"><svg viewBox="0 0 24 24"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg>Cámara</button>
     </div>
@@ -312,6 +319,7 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
     <button class="tab" role="tab" data-tab="layers">Capas</button>
     <button class="tab" role="tab" data-tab="frame">Encuadre</button>
     <button class="tab" role="tab" data-tab="video" id="tabVideo" hidden>Video</button>
+    <button class="tab" role="tab" data-tab="project">Proyecto</button>
     <button class="tab" role="tab" data-tab="settings">Ajustes</button>
   </nav>
 
@@ -427,9 +435,25 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
     </div>
   </div>
 
+  <div class="panel" id="panel-project" role="tabpanel" hidden>
+    <div id="projBox" class="row" hidden>
+      <div class="lab">Proyecto actual</div><input type="text" id="projName" maxlength="60" aria-label="Nombre del proyecto">
+      <p class="note" id="projState" role="status">—</p>
+      <div class="acts"><button class="act" id="projNew">Nuevo proyecto</button><button class="act ghost" id="projFull">Guardar en un archivo</button><button class="act ghost" id="projLite">Archivo sin fotos ni videos</button></div>
+      <p class="note">El archivo <em>.turing</em> sirve para seguir en otro teléfono o en la computadora. Sin fotos ni videos pesa poco, y al abrirlo te pide los originales.</p>
+    </div>
+    <p class="note" id="projNone">Al abrir una foto o un video se arma un proyecto y se guarda solo: capas, encuadre, trackeo y recortes.</p>
+    <div class="acts"><button class="act ghost" id="projOpen">Abrir proyecto desde un archivo</button></div>
+    <div class="sec">Guardados en este teléfono</div>
+    <p class="note" id="projTot">—</p>
+    <div class="row" id="projList"></div>
+  </div>
+
   <div class="panel" id="panel-settings" role="tabpanel" hidden>
     <div class="row"><div class="lab">Calidad de la vista previa</div><div class="chips" id="qualChips"></div>
       <p class="note">Auto baja la resolución si el teléfono no llega y la sube cuando sobra. La exportación siempre es en calidad final.</p></div>
+    <div class="row"><div class="lab">Precisión de color</div><div class="chips" id="bitChips"></div>
+      <p class="note" id="bitNote"></p></div>
     <div class="row"><div class="lab">Resolución al hacer zoom</div><div class="chips" id="zresChips"></div>
       <p class="note" id="zresNote"></p></div>
     <div class="row"><div class="lab">Motor de la IA</div><div class="chips" id="epChips"></div>
@@ -446,6 +470,8 @@ body.dropping::after{content:"Soltá para abrir";position:fixed;inset:12px;borde
 </section>
 
 <input type="file" id="files" accept="image/*,video/*" multiple hidden>
+<input type="file" id="projFile" hidden>
+<input type="file" id="relink" accept="image/*,video/*" hidden>
 <input type="file" id="looksFile" accept=".json,application/json" hidden>
 
 <div class="modal" id="prog" hidden role="dialog" aria-label="Procesando">

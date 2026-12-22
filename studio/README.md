@@ -22,6 +22,18 @@ Cada capa tiene, además de sus controles:
 - **Salida:** *Cambia la imagen* o **Solo guía (no se ve)**. Cualquier capa puede pasar a ser guía: un Glitch invisible que después usa un Pixel sorting, por ejemplo. **Ver la guía en la vista previa** muestra el mapa.
 - **∿ Animar:** cada deslizador se puede animar (seno, triángulo, rampa, cuadrada, ruido o saltos) con velocidad, amplitud y fase. En una foto, las capas animadas la convierten en video al exportar.
 
+### Conectar capas
+
+- **∿ en cualquier control** elige qué lo mueve: **Onda**, **Mapa** (cambia en cada zona según una guía), **Valor** (manchas, cuánto ocupa una guía, punto trackeado, avance del video, control de grupo) o **Keyframes** (andá a otro momento y mové el control: se agrega solo).
+- **Entrada:** de dónde lee la capa: lo de arriba, el original, el **cuadro anterior** (feedback) u otra capa.
+- **Grupos:** **Agrupar con la de abajo** junta capas que se apagan, se mezclan y se enmascaran como una sola, con tres controles propios.
+- **Transformar:** escala, giro, mosaico y caleidoscopio; con *Cuadro anterior* hace túneles.
+- Looks de ejemplo: *Tramado por distancia* y *Túnel*.
+
+### Proyectos
+
+La pestaña **Proyecto** guarda solo mientras trabajás. **Guardar en un archivo** arma un `.turing` para seguir en otro equipo.
+
 ### Guías
 
 Calculan un mapa que no se ve: lo usan las capas de **abajo** como máscara, para ordenar píxeles, desplazar o detectar manchas.
