@@ -7,10 +7,10 @@
    3) Guarda la app y las librerías del CDN (versiones fijas) para abrir rápido y funcionar sin conexión.
       Los modelos los guarda la propia app en otra caché ("turing-vision-models"). */
 const SHARE_CACHE = "turing-studio-shared";
-const SHELL = "turing-studio-shell-v2.9.0";
+const SHELL = "turing-studio-shell-v3.0.0";
 const LIBS = "turing-studio-libs-v1";
 const SHELL_FILES = ["./", "index.html", "fx.js", "v1.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
-  "js/app.js", "js/util.js", "js/catalog.js", "js/shaders.js", "js/engine.js", "js/render.js", "js/cpu.js", "js/ml.js", "js/media.js", "js/motion.js", "js/bench.js", "js/editor.js", "js/objects.js", "js/cutout.js", "js/gpusort.js", "js/isf.js", "js/isfx.js", "js/zoom.js", "js/touchui.js"];
+  "js/app.js", "js/util.js", "js/catalog.js", "js/shaders.js", "js/engine.js", "js/render.js", "js/cpu.js", "js/ml.js", "js/media.js", "js/motion.js", "js/bench.js", "js/editor.js", "js/objects.js", "js/cutout.js", "js/gpusort.js", "js/isf.js", "js/isfx.js", "js/zoom.js", "js/touchui.js", "js/device.js", "js/frames.js"];
 
 self.addEventListener("install", e => {
   self.skipWaiting();
@@ -33,7 +33,8 @@ function isolate(req, res) {
 async function networkFirst(req) {
   const c = await caches.open(SHELL);
   try {
-    const res = await fetch(req);
+    // "no-cache": pregunta siempre si cambió (casi no gasta datos); si no, al actualizar podían mezclarse archivos de dos versiones
+    const res = await fetch(req.mode === "navigate" ? req : new Request(req, { cache: "no-cache" }));
     if (res.ok && res.type === "basic") c.put(req, res.clone()).catch(() => { });
     return isolate(req, res);
   } catch (err) {

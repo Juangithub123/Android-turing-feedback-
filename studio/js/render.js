@@ -14,7 +14,12 @@ import { pixelSort, detectBlobs, drawBlobs, newBlobState, drawHud } from "./cpu.
 import * as ML from "./ml.js";
 import { segFrame, cutout } from "./objects.js";
 import { PAL_HEX, PAL_NAMES } from "./shaders.js";
-const RING_BUDGET = 200e6; // bytes para el historial de cuadros de cada efecto de tiempo
+import { budgets } from "./device.js";
+const HISTORY = new Set(["slitscan", "tdisp"]); // capas con historial de cuadros a tamaño completo: se reparten un tope común de memoria
+const STEP = 30; // unidad de los parámetros "por cuadro": 1/30 de segundo, a cualquier fps
+// firma corta (64 bits) para encadenar claves. Antes la clave de una capa llevaba adentro la de la anterior entera y se duplicaba en cada capa
+const sig = s => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (a >>> 0).toString(36) + "." + (b >>> 0).toString(36); };
 
 const PDEF = {}; for (const t in DEFS) { PDEF[t] = {}; for (const d of DEFS[t].params) if (d.k) PDEF[t][d.k] = d; }
 const SINGLE = new Set(["grade", "grain", "dispersion", "vignette", "sharpen", "riso", "dither", "glitch", "displace", "g_key", "g_edges", "g_grad"]);
@@ -52,6 +57,9 @@ function uniformsFor(L, p) {
 }
 const levelsFor = (rad, W, H) => clamp(Math.ceil(Math.log2(Math.max(2, (0.004 + rad * 0.07) * Math.min(W, H)) / 1.5)), 1, 8);
 
+// el historial de cuadros de cada capa de tiempo: con varias, se reparten el total
+const histBudget = n => { const b = budgets(); return Math.min(b.hist1, b.histAll / Math.max(1, n)); };
+
 export class Renderer {
   constructor(E) {
     this.E = E; this.st = new Map(); this.cache = new Map(); this.maps = new Map(); this.mapBytes = 0; this.frameTex = []; this.base = null;
@@ -61,8 +69,19 @@ export class Renderer {
   }
   reset() { // estado entre cuadros (eco, movimiento, manchas, clones, IA)
     const kill = x => { if (x && x.t && x.fb !== undefined) this.E.destroy(x); };
-    for (const s of this.st.values()) for (const k in s) { const v = s[k]; if (!v || typeof v !== "object") continue; kill(v); if (v.prev && v.cur) { kill(v.prev); kill(v.cur); } }
+    for (const s of this.st.values()) this._killState(s, kill);
     this.st.clear(); this.clearCache();
+  }
+  _killState(s, kill = x => { if (x && x.t && x.fb !== undefined) this.E.destroy(x); }) {
+    s.dead = true; // un cálculo de IA que termina después no tiene que escribir en un estado borrado
+    for (const k in s) { const v = s[k]; if (!v || typeof v !== "object") continue; kill(v); if (v.prev && v.cur) { kill(v.prev); kill(v.cur); } }
+    if (s.buf instanceof Map) { for (const c of s.buf.values()) try { c.bmp.close(); } catch { } s.buf.clear(); }
+  }
+  // al borrar o apagar una capa se libera lo que guardaba (historial, estelas, mapas)
+  _prune(stack) {
+    const on = new Set(), all = new Set(); for (const L of stack) { all.add(L.id); if (L.on) on.add(L.id); }
+    for (const [id, s] of this.st) if (!on.has(id)) { this._killState(s); this.st.delete(id); }
+    for (const [id, c] of this.cache) if (id !== "__base" && !all.has(id)) { this.E.destroy(c.tex); this.cache.delete(id); }
   }
   clearCache() { for (const c of this.cache.values()) this.E.destroy(c.tex); this.cache.clear(); if (this.base) { this.E.destroy(this.base.tex); this.base = null; } }
   _state(id) { let s = this.st.get(id); if (!s) { s = {}; this.st.set(id, s); } return s; }
@@ -73,7 +92,8 @@ export class Renderer {
   //      still, srcKey, meta, viewGuide, bypass, post(ctx,W,H)→bool, subframes:[{tex,view}] (mezcla de hyperlapse) }
   async render(f) {
     const E = this.E, { W, H } = f;
-    for (const t of this.frameTex) E.release(t); this.frameTex = [];
+    for (const t of this.frameTex) E.release(t); this.frameTex = []; this._prune(f.stack); E.tick && E.tick(); this.memo = null;
+    this.nHist = f.stack.filter(L => L.on && HISTORY.has(L.type)).length;
     const caching = f.still && !f.animating;
     // 1) encuadre
     const vkey = JSON.stringify([f.srcKey, f.view, f.mirror, W, H]);
@@ -93,15 +113,15 @@ export class Renderer {
     // 2) capas
     // mkey es la misma cadena de claves pero sin el tamaño de la vista previa: la IA (profundidad y segmentación) no vuelve a correr
     // por cambiar la resolución (zoom, Afinar, autoajuste); el mapa queda con la resolución con la que se calculó
-    const guides = new Map(), gkeys = new Map(); let key = vkey, mkey = JSON.stringify([f.srcKey, f.view, f.mirror]);
+    const guides = new Map(), gkeys = new Map(); let key = sig(vkey), mkey = f.still ? sig(JSON.stringify([f.srcKey, f.view, f.mirror])) : ""; // en video cada cuadro es distinto: no hacen falta
     for (const L of f.stack) {
       if (!L.on || !DEFS[L.type]) continue;
       if (DEFS[L.type].video && !isVideoish(f)) continue;
       const p = evalParams(L, f.t, f.animating);
-      const refs = [L.mask && L.mask.src, p.g, p.g2].filter(x => x && x !== "none" && x !== "luma");
       const prevKey = mkey;
+      if (f.still) { const refs = [L.mask && L.mask.src, p.g, p.g2].filter(x => x && x !== "none" && x !== "luma");
       const rest = [L.type, L.p, L.op, L.blend, L.out, L.mask, refs.map(r => gkeys.get(r) || ""), this.asyncVer.get(L.id) || 0, isAnimated(L) && f.animating ? f.t : 0, L.type === "g_seg" && L.p.target === "pick" ? f.cutRev || 0 : 0];
-      key = JSON.stringify([key, ...rest]); mkey = JSON.stringify([mkey, ...rest]);
+      const rs = JSON.stringify(rest); key = sig(key + rs); mkey = sig(mkey + rs); }
       f.inKey = f.still ? hashStr(prevKey) : f.frameKey;
       const t0 = now();
       let out;
@@ -166,16 +186,19 @@ export class Renderer {
         let sk = q4; for (const k of [1, 3, 9, 27]) { const n = this._tmp(q4.w, q4.h, "rgba16f"); E.pass("streak", n, { uStep: k * (0.3 + p.slen * 1.4) }, { uIn: sk }); sk = n; }
         E.pass("flare", out, u, { ...s, uA: gb, uB: sk }); return; }
       case "echo": {
-        const prev = st.echo && st.echo.w === W && st.echo.h === H ? st.echo : null;
-        E.pass("echo", out, { ...u, uHasA: prev && f.animating ? 1 : 0 }, { ...s, uA: prev || cur });
-        if (f.animating) { const keep = this._persist(st, "echo", W, H); E.pass("copy", keep, {}, { uIn: out }); }
+        if (!f.animating) { E.pass("echo", out, { ...u, uHasA: 0 }, s); return; }
+        const tk = this._tick(st, f), e = this._pair(st, "echo", W, H, "rgba8"); this._swap(e, tk.isNew);
+        E.pass("echo", out, { ...u, uHasA: e.init ? 0 : 1, uStep: tk.d * STEP }, { ...s, uA: e.prev });
+        E.pass("copy", e.cur, {}, { uIn: out });
         return; }
       case "g_motion": {
-        const hasPrev = st.prev && st.prev.w === W && st.prev.h === H;
-        const tmp = this._tmp(W, H); E.pass("g_motion", tmp, { ...u, uHasA: hasPrev ? 1 : 0 }, { uIn: cur, uA: hasPrev ? st.prev : cur, uB: hasPrev ? st.acc : cur });
+        // pares que se alternan: volver a dibujar el mismo cuadro (video en pausa, mover un control) no borra el movimiento
+        const live = f.animating || f.isVideo, tk = this._tick(st, f), im = live ? this._pair(st, "img", W, H, "rgba8") : null, ac = live ? this._pair(st, "acc", W, H, "rgba8") : null;
+        if (live) { this._swap(im, tk.isNew); this._swap(ac, tk.isNew); } const hasPrev = live && !im.init;
+        const tmp = this._tmp(W, H); E.pass("g_motion", tmp, { ...u, uHasA: hasPrev ? 1 : 0, uStep: tk.d * STEP }, { uIn: cur, uA: hasPrev ? im.prev : cur, uB: hasPrev ? ac.prev : cur });
         if (p.blur > 0) { const pyr = E.pyramid(tmp, Math.max(1, Math.round(p.blur * 4))); this.frameTex.push(pyr); E.pass("blur", out, { ...this._common(f, 0) }, { uIn: tmp, uA: pyr }); }
         else E.pass("copy", out, {}, { uIn: tmp });
-        if (f.animating || f.isVideo) { E.pass("copy", this._persist(st, "prev", W, H), {}, { uIn: cur }); E.pass("copy", this._persist(st, "acc", W, H), {}, { uIn: tmp }); }
+        if (live) { E.pass("copy", im.cur, {}, { uIn: cur }); E.pass("copy", ac.cur, {}, { uIn: tmp }); }
         return; }
       case "g_depth": return this._depth(L, p, cur, out, f, st, u);
       case "g_seg": return this._seg(L, p, cur, out, f, st, u);
@@ -186,9 +209,10 @@ export class Renderer {
         const res = pixelSort(img, w, h, p, gd, f.t);
         const ft = this._tmp(w, h); E.upload(ft, res, w, h); E.pass("over", out, u, { ...s, uA: ft }); return; }
       case "blobs": {
-        st.blob ||= newBlobState();
+        if (st.lastT != null && (f.t || 0) < st.lastT - 1e-4) st.blob = null; // el video volvió a empezar
+        st.blob ||= newBlobState(); const kb = this._tick(st, f).d * STEP;
         const srcT = p.src === "guide" ? (guide || cur) : cur, bw = Math.round(p.res), bh = Math.max(4, Math.round(bw * H / W));
-        detectBlobs(st.blob, p.src === "guide" ? { ...p, src: "guide" } : p, E.readScaled(srcT, bw, bh), bw, bh, f.frameKey);
+        detectBlobs(st.blob, p.src === "guide" ? { ...p, src: "guide" } : p, E.readScaled(srcT, bw, bh), bw, bh, f.frameKey, kb);
         const c = this._ovCanvas(W, H), x = c.getContext("2d"); x.clearRect(0, 0, W, H);
         let imgC = null; if (p.fill !== "none") imgC = this._toCanvas(cur);
         drawBlobs(st.blob, x, W, H, p, f.frame || 0, imgC);
@@ -199,7 +223,7 @@ export class Renderer {
         const ot = this._tmp(W, H); E.upload(ot, c); E.pass("over", out, u, { ...s, uA: ot }); return; }
       case "clones": return this._clones(L, p, cur, out, f, st, u, s);
       case "slitscan": case "tdisp": {
-        const tk = this._tick(st, f), r = this._ring(st, "ring", W, H, p.dur, f.fps || 30, RING_BUDGET);
+        const tk = this._tick(st, f), r = this._ring(st, "ring", W, H, p.dur, f.fps || 30, histBudget(this.nHist));
         E.pass(L.type, out, { ...u, ...this._ringU(r, tk.t), uHasGuide: guide ? 1 : 0 }, { ...s, uRing: r, uGuide: guide || cur });
         if (tk.isNew) this._push(r, cur, tk.t); return; }
       case "isf": return this._isf(L, p, cur, out, f, st, u, s, guide, p.g2 && guides.get(p.g2));
@@ -224,7 +248,7 @@ export class Renderer {
   }
   // historial circular: guarda un cuadro cada dt; si lo pedido no entra en memoria, baja la resolución
   _ring(st, key, W, H, dur, fps, budget) {
-    const need = Math.ceil(dur * fps) + 2, N = [8, 16, 32, 64, 96, 128].find(n => n >= need) || 128, dt = Math.max(1 / fps, dur / (N - 2));
+    const need = Math.ceil(dur * fps) + 2, N = [8, 16, 24, 32, 48, 64, 96, 128].find(n => n >= need) || 128, dt = Math.max(1 / fps, dur / (N - 2));
     const q = Math.min(1, Math.sqrt(budget / (4 * N * W * H))), w0 = Math.max(8, Math.round(W * q)), h0 = Math.max(8, Math.round(H * q)); let r = st[key];
     if (!r || r.N !== N || r.w0 !== w0 || r.h0 !== h0) { if (r) this.E.destroy(r); r = null; let w = w0, h = h0;
       for (let i = 0; i < 4 && !r; i++) { r = this.E.ring(w, h, N); w = Math.max(8, w >> 1); h = Math.max(8, h >> 1); }
@@ -242,10 +266,11 @@ export class Renderer {
     let s = st[key]; if (s && (s.prev.w !== W || s.prev.h !== H)) { this.E.destroy(s.prev); this.E.destroy(s.cur); s = null; }
     if (!s) { const a = this.E.tex(W, H, fmt), b = this.E.tex(W, H, fmt); this.E.live.delete(a); this.E.live.delete(b); s = st[key] = { prev: a, cur: b, fresh: true }; } return s;
   }
+  // en un cuadro nuevo lo actual pasa a ser lo anterior; s.init: todavía no hay anterior
+  _swap(s, isNew) { if (s.fresh) s.init = true; else if (isNew) { const a = s.prev; s.prev = s.cur; s.cur = a; s.init = false; } s.fresh = false; return s; }
   // avanza un estado acumulado: en un cuadro nuevo lo que era actual pasa a ser el anterior
   _step(s, isNew, name, u, samp) {
-    if (s.fresh) s.init = true; else if (isNew) { const a = s.prev; s.prev = s.cur; s.cur = a; s.init = false; } s.fresh = false;
-    this.E.pass(name, s.cur, { ...u, uFirst: s.init ? 1 : 0 }, { ...samp, uB: s.prev }); return s.cur;
+    this._swap(s, isNew); this.E.pass(name, s.cur, { ...u, uFirst: s.init ? 1 : 0 }, { ...samp, uB: s.prev }); return s.cur;
   }
   // shader ISF: cada pasada con su destino (los PERSISTENT duran entre cuadros, en dos texturas que se alternan);
   // las imágenes entran invertidas (ISF tiene el origen abajo) y el resultado se vuelve a invertir antes de mezclar
@@ -329,13 +354,14 @@ export class Renderer {
     if (want2 && (f.sync || !st.pending)) {
       const [mw, mh] = ML.depthInputSize(key, f.W, f.H, res), rgba = E.readScaled(cur, mw, mh);
       const snap = pair ? this._snap(st, cur) : null;
-      const job = ML.depthRaw(key, rgba, mw, mh).then(r => {
+      const job = this._once("d|" + key + "|" + mw + "|" + mh, cur, () => ML.depthRaw(key, rgba, mw, mh)).then(r => {
+        if (st.dead) return;
         if (snap) st.shown = snap;
         const live = isVideoish(f) && st.map;
         let lo = r.lo, hi = r.hi; if (live && st.lo != null) { lo = st.lo + (lo - st.lo) * 0.3; hi = st.hi + (hi - st.hi) * 0.3; } st.lo = lo; st.hi = hi;
-        const n = r.w * r.h, k = 1 / Math.max(1e-6, hi - lo), tw = pair ? 0 : clamp(p.temporal, 0, 0.9), blend = isVideoish(f) && st.raw && st.raw.length === n && tw > 0;
+        const n = r.w * r.h, k = 1 / Math.max(1e-6, hi - lo), lag = st.mapT == null ? 0 : Math.abs((f.t || 0) - st.mapT) * STEP / Math.max(1, p.every | 0), tw = pair ? 0 : Math.pow(clamp(p.temporal, 0, 0.9), lag > 0 ? Math.min(30, lag) : 1), blend = isVideoish(f) && st.raw && st.raw.length === n && tw > 0;
         const v = new Float32Array(n); for (let i = 0; i < n; i++) { let x = (r.data[i] - lo) * k; x = x < 0 ? 0 : x > 1 ? 1 : x; v[i] = blend ? st.raw[i] * tw + x * (1 - tw) : x; }
-        st.raw = v; const px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { const b = (v[i] * 255) | 0; px[j] = px[j + 1] = px[j + 2] = b; px[j + 3] = 255; }
+        st.raw = v; st.mapT = f.t || 0; const px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { const b = (v[i] * 255) | 0; px[j] = px[j + 1] = px[j + 2] = b; px[j + 3] = 255; }
         if (!st.map || st.map.w !== r.w || st.map.h !== r.h) { if (st.map) E.destroy(st.map); st.map = E.tex(r.w, r.h); E.live.delete(st.map); }
         E.upload(st.map, px, r.w, r.h); st.depthKey = fk; this.asyncVer.set(L.id, (this.asyncVer.get(L.id) || 0) + 1);
         if (ck) { this._toCache(ck, px, r.w, r.h, null); st.ck = ck; }
@@ -391,6 +417,11 @@ export class Renderer {
   mapCount(kind) { let n = 0; for (const k of this.maps.keys()) if (k[0] === kind) n++; return n; }
   clearMaps(kind) { for (const [k, c] of [...this.maps]) if (!kind || k[0] === kind) { this.maps.delete(k); this.mapBytes -= c.g.length; } for (const st of this.st.values()) st.ck = null; }
 
+  // una sola corrida de cada modelo por cuadro e imagen de entrada, aunque la pidan varias capas
+  _once(kind, cur, run) {
+    const m = this.memo ||= []; const hit = m.find(x => x.kind === kind && x.cur === cur); if (hit) return hit.job;
+    const job = run(); m.push({ kind, cur, job }); return job;
+  }
   // copia del cuadro que entra a la IA (dos texturas que se alternan: la que se muestra y la que se está procesando)
   _snap(st, cur) {
     const E = this.E, n = st.shown === st.snapA ? "snapB" : "snapA";
@@ -415,7 +446,8 @@ export class Renderer {
     if (st.segKey !== fk && (f.sync || !st.pending) && !(f.sync && st.map && isVideoish(f) && (f.frame || 0) % (f.mlEvery || 1))) {
       const r = Math.min(S / f.W, S / f.H), nw = Math.max(1, Math.round(f.W * r)), nh = Math.max(1, Math.round(f.H * r));
       const lb = ML.letterbox(E.readScaled(cur, nw, nh), nw, nh, S), snap = f.live && !f.sync ? this._snap(st, cur) : null;
-      const job = ML.segment(lb.data, S, { conf: p.conf, target: p.target }).then(res => {
+      const job = this._once("s|" + S, cur, () => ML.segRaw(lb.data, S)).then(raw => ML.segment(lb.data, S, { conf: p.conf, target: p.target, raw })).then(res => {
+        if (st.dead) return;
         if (snap) st.shown = snap;
         const n = res.MW * res.MH, px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { px[j] = px[j + 1] = px[j + 2] = res.mask[i]; px[j + 3] = 255; }
         if (!st.map || st.map.w !== res.MW || st.map.h !== res.MH) { if (st.map) E.destroy(st.map); st.map = E.tex(res.MW, res.MH); E.live.delete(st.map); }
@@ -434,19 +466,20 @@ export class Renderer {
     const E = this.E, { W, H } = f;
     if (!f.sync && !this.allowHeavyPreview) { E.pass("copy", out, {}, { uIn: cur }); return; } // se ven en la vista previa renderizada
     st.buf ||= new Map();
-    const frame = f.frame || 0, c = this._toCanvas(cur);
+    // el desfase está en treintavos de segundo; por encima de 30 fps, si hay muchas copias, se guarda uno de cada dos cuadros (memoria)
+    const frame = f.frame || 0, fk = (f.fps || STEP) / STEP, delay = Math.max(1, Math.round(p.delay * fk)), skip = fk > 1.4 && p.n * delay > 60 ? 2 : 1, at = q => skip > 1 ? q - (((q % skip) + skip) % skip) : q, c = this._toCanvas(cur);
     const S = +p.res || 480, r = Math.min(S / W, S / H), nw = Math.round(W * r), nh = Math.round(H * r);
-    const lb = ML.letterbox(E.readScaled(cur, nw, nh), nw, nh, S), Rs = await segFrame(lb, W, H, S, p.conf);
+    const lb = ML.letterbox(E.readScaled(cur, nw, nh), nw, nh, S), Rs = await segFrame(lb, W, H, S, p.conf, await this._once("s|" + S, cur, () => ML.segRaw(lb.data, S)));
     // qué se clona: los elegidos en el editor (lo resuelve la app, que conoce el video) o un criterio fijo
     const keep = p.target === "pick" ? (f.pickDets ? f.pickDets(Rs) : []) : p.target === "all" ? Rs.dets
       : p.target === "largest" ? (Rs.dets.length ? [Rs.dets.reduce((a, b) => (b.x2 - b.x1) * (b.y2 - b.y1) > (a.x2 - a.x1) * (a.y2 - a.y1) ? b : a)] : []) : Rs.dets.filter(d => d.cls === 0);
-    const cut = await cutout(c, W, H, Rs, keep); if (cut) st.buf.set(frame, cut);
-    for (const k of [...st.buf.keys()]) if (k < frame - p.n * p.delay) { st.buf.get(k).bmp.close(); st.buf.delete(k); }
+    const cut = await cutout(c, W, H, Rs, keep); if (cut && at(frame) === frame) st.buf.set(frame, cut);
+    for (const k of [...st.buf.keys()]) if (k < at(frame - p.n * delay)) { st.buf.get(k).bmp.close(); st.buf.delete(k); }
     const x = c.getContext("2d"), INK = { blue: "#0078bf", pink: "#ff48b0" };
     const tint = (st.tint ||= document.createElement("canvas")), tx = tint.getContext("2d");
     const colorFor = k => p.pal === "amber" ? "#ffb547" : p.pal === "rainbow" ? `hsl(${(k / p.n * 300 + 20) % 360},90%,58%)` : p.pal === "inks" ? hexOf(k % 2 ? p.ink1 : p.ink2) : null;
     for (let k = p.n; k >= 1; k--) {
-      const e = st.buf.get(frame - k * p.delay); if (!e) continue;
+      const e = st.buf.get(at(frame - k * delay)); if (!e) continue;
       const alpha = p.opac * (p.fade ? 1 - (k - 1) / (p.n + 0.5) : 1), col = colorFor(k); let im = e.bmp;
       if (col && p.tintAmt > 0) { tint.width = e.bmp.width; tint.height = e.bmp.height; tx.globalCompositeOperation = "source-over"; tx.globalAlpha = 1; tx.drawImage(e.bmp, 0, 0);
         tx.globalCompositeOperation = "source-atop"; tx.globalAlpha = p.tintAmt; tx.fillStyle = col; tx.fillRect(0, 0, tint.width, tint.height); im = tint; }

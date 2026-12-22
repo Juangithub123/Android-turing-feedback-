@@ -124,13 +124,13 @@ export const DEFS = {
 
   echo: { name: "Eco", cat: "time", kind: "multi", cost: 1, time: true, desc: "estela de cuadros anteriores (video, cámara, foto animada)", params: [
     R("decay", "Persistencia", 0, 0.98, 0.8), C("mode", "Mezcla", [["mix", "Mezcla"], ["max", "Luces"], ["min", "Sombras"], ["diff", "Diferencia"]], "mix"),
-    R("zoom", "Zoom por cuadro", -0.03, 0.03, 0.004, 0.001, "pm3"), R("rot", "Giro por cuadro", -2, 2, 0, 0.05, "deg"),
+    R("zoom", "Zoom por paso", -0.03, 0.03, 0.004, 0.001, "pm3", { hint: "un paso = 1/30 de segundo: el eco dura lo mismo a 24, 30 o 60 cuadros por segundo" }), R("rot", "Giro por paso", -2, 2, 0, 0.05, "deg"),
     R("dx", "Corrimiento X", -0.02, 0.02, 0, 0.001, "pm3"), R("dy", "Corrimiento Y", -0.02, 0.02, 0, 0.001, "pm3"), R("hue", "Corrimiento de tono", -30, 30, 0, 0.5, "deg")] },
 
   clones: { name: "Clones", cat: "time", kind: "ml", cost: 5, time: true, video: true, desc: "copias del sujeto con desfase de tiempo (solo video)", params: [
     C("target", "Qué clonar", [["person", "Personas"], ["largest", "El objeto más grande"], ["all", "Todo lo detectado"], ["pick", "Elegidos en el editor"]], "person"),
     R("conf", "Confianza mínima", 0.1, 0.8, 0.35, 0.01, "pct"), C("res", "Detalle de la detección", [["320", "Rápido"], ["480", "Normal"], ["640", "Fino"]], "480"),
-    R("n", "Copias", 1, 10, 5, 1, "int"), R("delay", "Desfase", 1, 20, 8, 1, "fr"), R("opac", "Opacidad", 0.1, 1, 0.75),
+    R("n", "Copias", 1, 10, 5, 1, "int"), R("delay", "Desfase", 1, 20, 8, 1, "f30"), R("opac", "Opacidad", 0.1, 1, 0.75),
     R("tintAmt", "Color", 0, 1, 0), C("pal", "Colores de las copias", [["none", "Sin color"], ["inks", "Tintas riso"], ["amber", "Ámbar"], ["rainbow", "Arcoíris"]], "inks"),
     C("ink1", "Tinta 1", INKS, "blue", { when: "pal=inks" }), C("ink2", "Tinta 2", INKS, "pink", { when: "pal=inks" }),
     R("dx", "Corrimiento X", -0.15, 0.15, 0, 0.005, "pct"), R("dy", "Corrimiento Y", -0.15, 0.15, 0, 0.005, "pct"),
@@ -188,7 +188,7 @@ export const DEFS = {
     H("Limpieza y seguimiento"), R("res", "Detalle", 60, 320, 160, 20, "px"), R("blur", "Desenfoque previo", 0, 4, 1, 0.5),
     R("clean", "Limpiar ruido", 0, 3, 1, 1, "int"), R("grow", "Unir", 0, 5, 1, 1, "int"),
     R("min", "Tamaño mín.", 0.0005, 0.05, 0.002, 0.0005, "pct2"), R("maxa", "Tamaño máx.", 0.02, 1, 0.5), R("max", "Cantidad", 1, 40, 10, 1, "int"),
-    R("jump", "Salto máx.", 0.02, 0.4, 0.12), R("persist", "Persistencia", 0, 20, 3, 1, "fr"), R("smooth", "Suavizado", 0, 0.9, 0.3),
+    R("jump", "Salto máx.", 0.02, 0.4, 0.12), R("persist", "Persistencia", 0, 20, 3, 1, "f30"), R("smooth", "Suavizado", 0, 0.9, 0.3),
     H("Forma y color"), C("style", "Forma", [["corners", "Esquinas"], ["rect", "Recuadro"], ["circle", "Círculo"], ["contour", "Contorno"], ["cross", "Mira"], ["none", "Sin forma"]], "corners"),
     C("view", "Ver máscara", [["none", "No"], ["cells", "Celdas"], ["soft", "Suave"]], "none"),
     C("colMode", "Color", [["single", "Un color"], ["ids", "Uno por mancha"]], "single"), C("col", "Color", HUDCOLS, "amber", { when: "colMode=single" }),
@@ -196,7 +196,7 @@ export const DEFS = {
     H("Relleno"), C("fill", "Relleno", [["none", "Ninguno"], ["invert", "Invertir"], ["pixel", "Pixelar"], ["tint", "Teñir"], ["blur", "Desenfocar"], ["glitch", "Glitch"], ["zoom", "Lupa"], ["spot", "Foco"]], "none"),
     C("fshape", "Forma del relleno", [["box", "Caja"], ["mask", "Mancha"]], "box", { when: "fill!none" }), R("famt", "Intensidad", 0, 1, 0.5, 0.01, null, { when: "fill!none" }),
     H("Uniones y estelas"), C("links", "Uniones", [["none", "Ninguna"], ["chain", "Cadena"], ["near", "Vecinos"], ["all", "Red"], ["plexus", "Plexus"], ["center", "Al centro"]], "chain"),
-    R("linkDist", "Distancia", 0.05, 1, 0.35, 0.01, null, { when: "links=all|plexus" }), R("trail", "Estela", 0, 60, 0, 1, "fr"),
+    R("linkDist", "Distancia", 0.05, 1, 0.35, 0.01, null, { when: "links=all|plexus" }), R("trail", "Estela", 0, 60, 0, 1, "f30"),
     H("Etiquetas"), C("labels", "Etiquetas", [["none", "No"], ["id", "Número"], ["coords", "Número y posición"], ["full", "Todo"]], "coords"),
     X("ltext", "Prefijo"), R("lsize", "Tamaño", 0.6, 2.5, 1, 0.05, "x"), S("panel", "Panel de datos")] },
 
@@ -211,7 +211,7 @@ export const DEFS = {
     C("mres", "Resolución", [["196", "196"], ["266", "266"], ["364", "364"], ["518", "518"]], "266", { when: "model=precise" }),
     R("lo", "Lejos desde", 0, 1, 0, 0.01, "pct"), R("hi", "Cerca hasta", 0, 1, 1, 0.01, "pct"), R("gamma", "Curva", 0.3, 3, 1, 0.01, "x"),
     S("inv", "Invertir (lejos = blanco)"), R("smooth", "Suavizado", 0, 1, 0.2), R("temporal", "Suavizado en el tiempo", 0, 0.9, 0.4, 0.01, null, { video: true }),
-    R("every", "Calcular cada", 1, 6, 1, 1, "frN", { video: true, hint: "en video, calcula la profundidad cada N cuadros e interpola" }),
+    R("every", "Calcular cada", 1, 6, 1, 1, "frN", { video: true, hint: "en video, calcula la profundidad cada N cuadros y mientras tanto repite el último mapa" }),
     S("cache", "Guardar los mapas", true, { hint: "cada cuadro se calcula una sola vez: podés mover la capa o cambiar otros efectos sin esperar a la IA" })] },
   g_motion: { name: "Movimiento", cat: "guide", kind: "multi", cost: 0.5, guide: true, time: true, desc: "lo que cambia entre cuadros", params: [
     R("gain", "Sensibilidad", 0.5, 10, 4, 0.1, "x"), R("memory", "Memoria", 0, 0.98, 0.6), R("blur", "Suavizado", 0, 1, 0.3)] },

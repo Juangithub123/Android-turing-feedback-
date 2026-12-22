@@ -214,6 +214,12 @@ await shot("tiempo");
 await page.click(`.look:nth-child(${looks.indexOf("Slit-scan") + 1})`); await page.click(".tab[data-tab=video]"); await page.click("#prevDraft");
 await page.waitForSelector("#result:not([hidden])", { timeout: 300000 }).catch(() => fail("Studio v2", "la vista previa con slit-scan no terminó"));
 console.log("  slit-scan: " + await page.textContent("#resInfo")); await shot("slitscan-result"); await page.click("#resClose");
+step("Studio v2: 30 capas, una sola detección compartida y memoria liberada al borrar una capa");
+{ const q = await page.evaluate(async () => { const C = await import("/studio/js/catalog.js"), S = window.__studio, N = C.newLayer, it = S.items.find(i => i.kind === "vid"), tr = it.trim, back = S.stack, r = {}, done = () => { const ok = !document.getElementById("result").hidden; document.getElementById("resClose").click(); return ok; };
+    it.trim = [0, 0.4]; S.stack = Array.from({ length: 30 }, () => N("grade")); await S.runExport([it], "draft"); r.many = done();
+    S.stack = [N("g_seg", { p: { cache: false } }), N("clones")]; const c = S.ML.calls.seg; await S.runExport([it], "final"); r.seg = S.ML.calls.seg - c; r.n = Math.floor(0.4 * S.G.fps + 1e-6); done();
+    S.stack = [N("grade")]; await new Promise(z => setTimeout(z, 800)); r.states = S.R.st.size; it.trim = tr; S.stack = back; return r; });
+  ok(q.many, "con 30 capas no exporta"); ok(q.seg <= q.n, `Personas y Clones detectan por separado: ${q.seg} en ${q.n} cuadros`); ok(q.states <= 1, "quedaron estados de capas borradas: " + q.states); }
 step("Studio v2: video con look Vigilancia, estabilizar y hyperlapse 2×");
 await page.click(".strip .thumb:nth-child(2)"); await page.waitForTimeout(1500);
 await page.click(".tab[data-tab=looks]"); await page.click(`.look:nth-child(${looks.indexOf("Vigilancia") + 1})`);

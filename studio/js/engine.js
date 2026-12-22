@@ -2,6 +2,7 @@
 // subida de imágenes y lectura de píxeles. No sabe nada de capas: eso lo arma render.js.
 import { VS, fxSource } from "./shaders.js";
 import { Emitter } from "./util.js";
+import { budgets } from "./device.js";
 
 export class Engine extends Emitter {
   constructor() {
@@ -21,7 +22,7 @@ export class Engine extends Emitter {
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     const dbg = gl.getExtension("WEBGL_debug_renderer_info");
     this.renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-    this.progs = new Map(); this.free = new Map(); this.live = new Set();
+    this.progs = new Map(); this.free = new Map(); this.live = new Set(); this.clock = 0;
     this.custom ||= new Map(); // programas con código propio (shaders ISF): nombre → código
     this.vao = gl.createVertexArray(); gl.bindVertexArray(this.vao);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
@@ -71,11 +72,19 @@ export class Engine extends Emitter {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.live.add(t); return t;
   }
-  release(t) { if (!t || !this.live.has(t)) return; this.live.delete(t); const l = this.free.get(t.key) || []; l.push(t); this.free.set(t.key, l); }
+  release(t) { if (!t || !this.live.has(t)) return; this.live.delete(t); t.age = this.clock; const l = this.free.get(t.key) || []; l.push(t); this.free.set(t.key, l); }
   destroy(t) { if (!t) return; const gl = this.gl; this.live.delete(t); gl.deleteTexture(t.t); gl.deleteFramebuffer(t.fb); }
   // libera texturas sueltas que no se usaron hace rato (al cambiar de tamaño de vista previa, por ejemplo)
   trim() { const gl = this.gl; for (const [k, l] of this.free) { for (const t of l) { gl.deleteTexture(t.t); gl.deleteFramebuffer(t.fb); } } this.free.clear(); }
 
+  // se llama una vez por cuadro: borra las sueltas que no se usan hace 90 cuadros y, si pasan el tope de memoria, las más viejas
+  tick() {
+    if (++this.clock % 15) return; const old = [], BPP = { rgba16f: 8, rgba32f: 16, rg32f: 8 }; let sum = 0;
+    for (const l of this.free.values()) for (const t of l) { t.bytes = t.w * t.h * (BPP[t.fmt] || 4); sum += t.bytes; old.push(t); }
+    old.sort((a, b) => a.age - b.age); const max = budgets().pool;
+    for (const t of old) { const idle = this.clock - t.age; if (!(idle > 90 || (sum > max && idle > 2))) continue;
+      const l = this.free.get(t.key); l.splice(l.indexOf(t), 1); if (!l.length) this.free.delete(t.key); this.gl.deleteTexture(t.t); this.gl.deleteFramebuffer(t.fb); sum -= t.bytes; }
+  }
   // sube una imagen, video, canvas, ImageBitmap o VideoFrame; o un arreglo RGBA de w×h
   upload(t, src, w, h) {
     const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, t.t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);

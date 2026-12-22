@@ -5,11 +5,12 @@
 // - clavar al centro: el punto queda fijo en el medio con un zoom constante; lo que falta en los bordes se completa
 //   (espejo, desenfoque o negro).
 import { clamp, median, even } from "./util.js";
-import { readFrames, seekEl } from "./media.js";
+import { readFrames } from "./media.js";
+import { openFrames } from "./frames.js";
 import { HUDCOLS } from "./catalog.js";
 
 // fps de salida y <video> de la app (lo fija app.js): la grilla del seguimiento cae sobre los cuadros que se exportan
-export const env = { fps: 30, video: null, fmt: "4:5" };
+export const env = { fps: 30, video: null, fmt: "4:5", frame: null }; // frame: el cuadro que se está trackeando (si no, se ve el <video>)
 export const SEEK = 0.001; // se busca apenas después del inicio de cada cuadro
 
 export const MDEF = { tfrom: "last", tlost: "go", tgap: "smooth", tbox: 0.1, tsearch: 4, tmin: 0.55, trate: 15, interp: true, tsmooth: 0,
@@ -177,7 +178,7 @@ export function lockInfo(it, fmt, fps) {
 // el mismo encuadre en 2D (editor y detección de objetos)
 const fc = document.createElement("canvas"), fcx = fc.getContext("2d");
 export function drawView(x, src, W, H, v, alpha) {
-  let spill = null;
+  let spill = null; const nw = src.srcW || src.videoWidth || src.width, nh = src.srcH || src.videoHeight || src.height;
   if (v.fill) { const C = Math.abs(Math.cos(v.angle)), S = Math.abs(Math.sin(v.angle)), hx = (v.sw * C + v.sh * S) / 2, hy = (v.sw * S + v.sh * C) / 2; spill = [v.cx - hx < 0, v.cx + hx > v.w, v.cy - hy < 0, v.cy + hy > v.h]; if (!spill.includes(true)) spill = null; }
   if (spill && alpha != null && alpha < 1) { if (fc.width !== W || fc.height !== H) { fc.width = W; fc.height = H; } drawView(fcx, src, W, H, v); x.save(); x.globalAlpha = alpha; x.drawImage(fc, 0, 0); x.restore(); return; }
   x.save(); x.globalCompositeOperation = "source-over"; x.globalAlpha = alpha == null ? 1 : alpha;
@@ -187,8 +188,8 @@ export function drawView(x, src, W, H, v, alpha) {
   const k = W / v.sw; x.setTransform(k, 0, 0, k, W / 2, H / 2); if (v.angle) x.rotate(-v.angle); x.translate(-v.cx, -v.cy);
   if (spill && v.fill === "mirror") for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
     if ((!i && !j) || (i < 0 && !spill[0]) || (i > 0 && !spill[1]) || (j < 0 && !spill[2]) || (j > 0 && !spill[3])) continue;
-    x.save(); x.translate(i > 0 ? 2 * v.w - 1 : i < 0 ? 1 : 0, j > 0 ? 2 * v.h - 1 : j < 0 ? 1 : 0); x.scale(i ? -1 : 1, j ? -1 : 1); x.drawImage(src, 0, 0); x.restore(); }
-  x.drawImage(src, 0, 0); x.restore();
+    x.save(); x.translate(i > 0 ? 2 * v.w - 1 : i < 0 ? 1 : 0, j > 0 ? 2 * v.h - 1 : j < 0 ? 1 : 0); x.scale(i ? -1 : 1, j ? -1 : 1); x.drawImage(src, 0, 0, nw, nh); x.restore(); }
+  x.drawImage(src, 0, 0, nw, nh); x.restore();
 }
 export function toOut(v, W, H, p) { const k = W / v.sw, c = Math.cos(-v.angle), s = Math.sin(-v.angle), dx = p.x - v.cx, dy = p.y - v.cy; return { x: W / 2 + k * (c * dx - s * dy), y: H / 2 + k * (s * dx + c * dy) }; }
 export function toSrc(v, W, H, o) { const k = W / v.sw, c = Math.cos(v.angle), s = Math.sin(v.angle), dx = (o.x - W / 2) / k, dy = (o.y - H / 2) / k; return { x: v.cx + c * dx - s * dy, y: v.cy + s * dx + c * dy }; }
@@ -308,19 +309,23 @@ export async function trackRun(it,k0,dir,onFrame,stopped){
   let end=dir>0?kb:ka; for(let k=k0+dir;dir>0?k<=kb:k>=ka;k+=dir) if(T.key[k]){ end=k-dir; break; }
   // nada se borra por adelantado: cada muestra se reemplaza recién cuando se la encuentra
   const go=m.tlost==="go"; let gaps=0;
-  await seekEl(env.video,gridT(it,k0,T.step,T.off));
-  let pos=[T.x[k0],T.y[k0]], vel=[0,0], lost=0, firstLost=k0; const t0=tplAt(env.video,it,pos[0],pos[1],sc), S={A:t0,K:t0}; S.A={f:{...t0.f,p:t0.f.p.slice()},c:{...t0.c,p:t0.c.p.slice()}};
+  // los cuadros se leen en orden, al tamaño que necesita la búsqueda (el doble de la escala más fina)
+  const ks=[k0]; for(let k=k0+dir;dir>0?k<=end:k>=end;k+=dir) ks.push(k);
+  const fr=openFrames(it,ks.map(k=>gridT(it,k,T.step,T.off)),{long:Math.max(960,Math.max(it.w,it.h)*Math.min(1,sc*2.2)),video:env.video}); let src;
+  try{
+  src=env.frame=await fr.at(0);
+  let pos=[T.x[k0],T.y[k0]], vel=[0,0], lost=0, firstLost=k0; const t0=tplAt(src,it,pos[0],pos[1],sc), S={A:t0,K:t0}; S.A={f:{...t0.f,p:t0.f.p.slice()},c:{...t0.c,p:t0.c.p.slice()}};
   const flat=t0.f.sd<0.03;
   for(let k=k0+dir;dir>0?k<=end:k>=end;k+=dir){
     if(stopped()) return {why:"stop",k:k-dir,flat};
-    await seekEl(env.video,gridT(it,k,T.step,T.off));
-    const pr=[pos[0]+vel[0],pos[1]+vel[1]], f=seekPoint(env.video,it,S,pr[0],pr[1],sc,Math.min(Math.max(10,ratio),ratio*(1+0.15*lost)),scales);
+    src=env.frame=await fr.at(Math.abs(k-k0));
+    const pr=[pos[0]+vel[0],pos[1]+vel[1]], f=seekPoint(src,it,S,pr[0],pr[1],sc,Math.min(Math.max(10,ratio),ratio*(1+0.15*lost)),scales);
     const need=lost>3?Math.max(m.tmin+0.1,0.72):m.tmin; // para reengancharse después de perderlo hay que estar más seguro
     if(f.score>=need&&f.x>=0&&f.y>=0&&f.x<=it.w&&f.y<=it.h){
       if(lost){ gaps++; for(let j=firstLost;j!==k;j+=dir){ T.x[j]=T.y[j]=NaN; T.s[j]=0; } } // perdido y reencontrado: el hueco se interpola
       vel=lost||far?[0,0]:[(f.x-pos[0])*0.6+vel[0]*0.4,(f.y-pos[1])*0.6+vel[1]*0.4]; pos=[f.x,f.y]; lost=0;
       T.x[k]=f.x; T.y[k]=f.y; T.s[k]=f.score;
-      const N=tplAt(env.video,it,f.x,f.y,sc);
+      const N=tplAt(src,it,f.x,f.y,sc);
       if(f.score>Math.max(0.7,m.tmin)) for(const l of ["f","c"]){ const a=S.A[l].p, b=N[l].p; let q=0; for(let i=0;i<a.length;i++){ a[i]=a[i]*0.8+b[i]*0.2; q+=a[i]*a[i]; } q=Math.sqrt(q)||1; for(let i=0;i<a.length;i++) a[i]/=q; }
       if(f.anchor<0.65&&f.score>0.85) S.K=N; // el objeto ya cambió mucho (se acercó, giró): ancla nueva
     } else { if(!lost) firstLost=k; lost++; vel=[vel[0]*0.6,vel[1]*0.6]; pos=[clamp(pr[0],0,it.w),clamp(pr[1],0,it.h)];
@@ -331,5 +336,6 @@ export async function trackRun(it,k0,dir,onFrame,stopped){
   const atEnd=end===(dir>0?kb:ka); if(lost&&!atEnd){ gaps++; for(let j=firstLost;j!==end+dir;j+=dir){ T.x[j]=T.y[j]=NaN; T.s[j]=0; } T.rev++; return {why:"key",k:end,flat,gaps}; }
   if(lost) return {why:go?"tail":"lost",k:firstLost,flat,gaps};
   return {why:atEnd?"end":"key",k:end,flat,gaps};
+  } finally { env.frame=null; fr.close(); }
 }
 
