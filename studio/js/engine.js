@@ -1,6 +1,6 @@
 // Motor WebGL2: texturas reutilizables, programas compilados bajo demanda, pasadas de pantalla completa,
 // subida de imágenes y lectura de píxeles. No sabe nada de capas: eso lo arma render.js.
-import { VS, fxSource, variantSource, fusedSource } from "./shaders.js";
+import { VS, fxSource, variantSource, fusedSource, pointSource } from "./shaders.js";
 import { Emitter } from "./util.js";
 import { budgets } from "./device.js";
 
@@ -110,6 +110,22 @@ export class Engine extends Emitter {
     return t;
   }
 
+  // sube un VideoFrame y lo deja en `t` (textura con destino y mipmaps) ya girado y al tamaño de t
+  uploadFrame(t, frame, rot) {
+    const gl = this.gl, sw = frame.displayWidth, sh = frame.displayHeight; this.rawT = this.sourceTex(this.rawT, sw, sh); while (gl.getError()); this.upload(this.rawT, frame);
+    const e = gl.getError(); if (e) throw new Error("la placa no aceptó el cuadro (" + e + ")"); this.pass("rotate", t, { uRot: ((rot / 90) % 4 + 4) % 4 }, { uIn: this.rawT }); if (t.mip) this.mips(t);
+  }
+  // puntos: n vértices que leen su posición de una textura (partículas). Mezcla: "add" o "over"
+  points(name, target, n, uniforms, samplers, blend = "over") {
+    const gl = this.gl; let p = this.progs.get("pt:" + name); if (!p) { const [vs, fs] = pointSource(name), pr = gl.createProgram(); gl.attachShader(pr, this._shader(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, this._shader(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr)); p = { pr, loc: new Map(), name }; this.progs.set("pt:" + name, p); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.viewport(0, 0, target.w, target.h); gl.useProgram(p.pr); gl.uniform2f(this._loc(p, "uRes"), target.w, target.h);
+    for (const k in uniforms) { const v = uniforms[k], l = this._loc(p, k); if (l === null) continue; if (typeof v === "number") gl.uniform1f(l, v); else if (v.length === 2) gl.uniform2fv(l, v); else gl.uniform3fv(l, v); }
+    let u = 0; for (const k in samplers) { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, (samplers[k] || this.empty).t); gl.uniform1i(this._loc(p, k), u++); }
+    gl.enable(gl.BLEND); if (blend === "add") gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.POINTS, 0, n); gl.disable(gl.BLEND);
+  }
+  // pasada limitada a un rectángulo del destino [x, y, w, h] en píxeles (fila 0 = arriba, como todas las texturas)
+  passIn(box, name, target, u, s) { const gl = this.gl; gl.enable(gl.SCISSOR_TEST); gl.scissor(...box); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE); try { this.pass(name, target, u, s); } finally { gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); } }
+
   // ---------- pasadas ----------
   // corre el programa `name` hacia `target` (null = el canvas). uniforms: número, [x,y], [x,y,z], [x,y,z,w].
   // samplers: { uIn: tex, uA: tex, ... }
@@ -164,7 +180,7 @@ export class Engine extends Emitter {
     levels = Math.max(1, Math.min(8, levels | 0));
     const chain = []; let w = Math.max(1, src.w >> 1), h = Math.max(1, src.h >> 1);
     let first = this.tex(w, h, fmt);
-    if (prefilter) { const pre = this.tex(src.w, src.h, fmt); this.pass(prefilter.name, pre, prefilter.uniforms, { uIn: src }); this.pass("down", first, { uHalf: [0.5 / src.w, 0.5 / src.h] }, { uIn: pre }); this.release(pre); }
+    if (prefilter) { const pre = this.tex(w, h, fmt); this.pass("down", pre, { uHalf: [0.5 / src.w, 0.5 / src.h] }, { uIn: src }); this.pass(prefilter.name, first, prefilter.uniforms, { uIn: pre }); this.release(pre); } // el umbral, ya a la mitad: cuatro veces menos píxeles
     else this.pass("down", first, { uHalf: [0.5 / src.w, 0.5 / src.h] }, { uIn: src });
     chain.push(first);
     for (let i = 1; i < levels; i++) {

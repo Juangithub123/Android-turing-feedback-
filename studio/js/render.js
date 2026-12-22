@@ -5,6 +5,8 @@
 // - La IA corre en segundo plano en la vista previa (se usa el último mapa) y en orden al exportar.
 import { DEFS, BLENDS, INKS, paramsOf } from "./catalog.js";
 import { FUSABLE } from "./shaders.js";
+import { diffuse, glyphs, lutPixels, paletteOf, LUTN } from "./inks.js";
+import { flowMethods, trackObjects } from "./flow.js";
 import { blobValue, curve, isTimed, keyAt, mapKeys } from "./signals.js";
 import { hex3, clamp, now } from "./util.js";
 const hexOf = k => (INKS.find(i => i[0] === k) || INKS[1])[2];
@@ -12,11 +14,13 @@ const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { 
 import { gpuSort, autoGpu } from "./gpusort.js";
 import { parseISF, isfSource, isfUniforms, passSize } from "./isf.js";
 const dateVec = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()]; };
-import { pixelSort, detectBlobs, drawBlobs, newBlobState, drawHud } from "./cpu.js";
+import { pixelSort, detectBlobs, blobsFromObjects, blobColor, drawBlobs, newBlobState, drawHud } from "./cpu.js";
 import * as ML from "./ml.js";
 import { segFrame, cutout } from "./objects.js";
 import { PAL_HEX, PAL_NAMES } from "./shaders.js";
-import { budgets } from "./device.js";
+import { budgets, lowMem } from "./device.js";
+import { LIGHTCOLS } from "./catalog.js";
+const LIGHT = new Map(LIGHTCOLS.map(c => [c[0], c[2]]));
 const HISTORY = new Set(["slitscan", "tdisp"]); // capas con historial de cuadros a tamaño completo: se reparten un tope común de memoria
 const STEP = 30; // unidad de los parámetros "por cuadro": 1/30 de segundo, a cualquier fps
 // firma corta (64 bits) para encadenar claves. Antes la clave de una capa llevaba adentro la de la anterior entera y se duplicaba en cada capa
@@ -24,7 +28,7 @@ const sig = s => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.len
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (a >>> 0).toString(36) + "." + (b >>> 0).toString(36); };
 
 const PDEF = {}; for (const t in DEFS) { PDEF[t] = {}; for (const d of DEFS[t].params) if (d.k) PDEF[t][d.k] = d; }
-const SINGLE = new Set(["grade", "grain", "dispersion", "vignette", "sharpen", "riso", "dither", "glitch", "displace", "xform", "g_key", "g_edges", "g_grad"]);
+const SINGLE = new Set(["grade", "grain", "dispersion", "vignette", "sharpen", "riso", "xform", "curves", "risosep", "g_key", "g_edges", "g_grad"]);
 const seedOf = id => { let h = 7; for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 9973; return h / 97; };
 const isVideoish = f => f.isVideo || f.live;
 const MAP_BUDGET = 80e6; // bytes de mapas de IA guardados (uno por cuadro, en gris)
@@ -62,6 +66,7 @@ function uniformsFor(L, p) {
   const u = {};
   for (const d of DEFS[L.type].params) { if (!d.k || d.t === "x" || d.t === "g" || d.t === "h") continue; const v = p[d.k];
     if (d.t === "c") { const o = d.opts.find(x => x[0] === v) || d.opts[0]; u["u_" + d.k] = o[2] ? hex3(o[2]) : d.opts.indexOf(o); }
+    else if (d.t === "k") u["u_" + d.k] = hex3(/^#[0-9a-f]{6}$/i.test(v) ? v : d.def);
     else if (d.t === "s") u["u_" + d.k] = v ? 1 : 0; else u["u_" + d.k] = +v; }
   return u;
 }
@@ -84,13 +89,13 @@ export class Renderer {
   }
   _killState(s, kill = x => { if (x && x.t && x.fb !== undefined) this.E.destroy(x); }) {
     s.dead = true; // un cálculo de IA que termina después no tiene que escribir en un estado borrado
-    for (const k in s) { const v = s[k]; if (!v || typeof v !== "object") continue; kill(v); if (v.prev && v.cur) { kill(v.prev); kill(v.cur); } }
+    for (const k in s) { const v = s[k]; if (!v || typeof v !== "object") continue; if (Array.isArray(v)) { v.flat().forEach(q => q && q.fb !== undefined && kill(q)); continue; } kill(v); if (v.p && v.p.prev && v.p.cur) { kill(v.p.prev); kill(v.p.cur); } if (v.prev && v.cur) { kill(v.prev); kill(v.cur); } }
     if (s.buf instanceof Map) { for (const c of s.buf.values()) try { c.bmp.close(); } catch { } s.buf.clear(); }
   }
   // al borrar o apagar una capa se libera lo que guardaba (historial, estelas, mapas)
   _prune(stack) {
     const on = new Set(), all = new Set(); for (const L of stack) { all.add(L.id); if (L.on) on.add(L.id); }
-    for (const [id, s] of this.st) if (id !== "__fb" && !on.has(id)) { this._killState(s); this.st.delete(id); }
+    for (const [id, s] of this.st) if (!id.startsWith("__") && !on.has(id)) { this._killState(s); this.st.delete(id); }
     for (const [id, c] of this.cache) if (id !== "__base" && !all.has(id)) { this.E.destroy(c.tex); this.cache.delete(id); }
   }
   clearCache() { for (const c of this.cache.values()) this.E.destroy(c.tex); this.cache.clear(); if (this.base) { this.E.destroy(this.base.tex); this.base = null; } }
@@ -103,7 +108,7 @@ export class Renderer {
   //      still, srcKey, meta, viewGuide, bypass, post(ctx,W,H)→bool, subframes:[{tex,view}] (mezcla de hyperlapse) }
   async render(f) {
     const E = this.E, { W, H } = f;
-    for (const t of this.frameTex) E.release(t); this.frameTex = []; this._prune(f.stack); E.tick && E.tick(); this.memo = null;
+    for (const t of this.frameTex) E.release(t); this.frameTex = []; this._prune(f.stack); E.tick && E.tick(); this.memo = null; this.flMemo = null; this.rc = (this.rc || 0) + 1;
     this.nHist = f.stack.filter(L => L.on && HISTORY.has(L.type)).length;
     const caching = f.still && !f.animating;
     // 1) encuadre
@@ -124,7 +129,7 @@ export class Renderer {
     // 2) capas
     // mkey es la misma cadena de claves pero sin el tamaño de la vista previa: la IA (profundidad y segmentación) no vuelve a correr
     // por cambiar la resolución (zoom, Afinar, autoajuste); el mapa queda con la resolución con la que se calculó
-    const guides = new Map(), gkeys = new Map(), outs = new Map(), stack = f.stack, W0 = cur; const baseKey = f.still ? hashStr(sig(JSON.stringify([f.srcKey, f.view, f.mirror]))) : f.frameKey;
+    const guides = new Map(), gkeys = new Map(), outs = new Map(), stack = f.stack, W0 = this.W0 = cur; const baseKey = f.still ? hashStr(sig(JSON.stringify([f.srcKey, f.view, f.mirror]))) : f.frameKey;
     const used = new Set(stack.filter(L => L.on).map(L => L.inp)), wantFb = used.has("fb") && (f.animating || f.isVideo || f.live); let grp = null; let key = sig(vkey), mkey = f.still ? sig(JSON.stringify([f.srcKey, f.view, f.mirror])) : ""; // en video cada cuadro es distinto: no hacen falta
     const fbSt = wantFb ? this._state("__fb") : null, fbTk = fbSt ? this._tick(fbSt, f) : null, fb = fbSt ? this._swap(this._pair(fbSt, "p", W, H, "rgba16f"), fbTk.isNew) : null;
     if (!wantFb && this.st.has("__fb")) { this._killState(this.st.get("__fb")); this.st.delete("__fb"); }
@@ -141,9 +146,9 @@ export class Renderer {
       if (DEFS[L.type].video && !isVideoish(f)) continue;
       const maps = {}, p = evalParams(L, f.t, f.animating, this._ctx(L, f, guides, stack), maps);
       if (L.type === "group") { grp = { L, entry: cur }; this.times[L.id] = 0; (this.macros ||= new Map()).set(L.id, p); if (f.still) { const q = JSON.stringify([L.p, L.op, L.blend, L.out, L.mask, L.anim, L.mask && gkeys.get(L.mask.src) || ""]); key = sig(key + q); mkey = sig(mkey + q); } continue; }
-      // de dónde lee. Con la cámara en vivo la IA mira lo que le llega (el cuadro que se muestra es el que ella vio)
+      // de dónde lee
       let src = cur; const inp = L.inp || "prev";
-      if (inp === "orig" && !(f.live && DEFS[L.type].kind === "ml")) src = W0; else if (inp === "fb") src = fb && !fb.init ? fb.prev : cur; else if (outs.has(inp)) src = outs.get(inp);
+      if (inp === "orig") src = W0; else if (inp === "fb") src = fb && !fb.init ? fb.prev : cur; else if (outs.has(inp)) src = outs.get(inp);
       // varias capas simples seguidas: una sola pasada
       if (!caching && src === cur && FUSABLE.has(L.type)) { const n = this._fuse(stack, i, f, used); if (n > 1) { const t0 = now(), run = stack.slice(i, i + n), o = this._fused(run, cur, guides, f, stack); if (o) { cur = o; const ms = (now() - t0) / n; for (const q of run) { this.times[q.id] = ms; outs.set(q.id, cur); } i += n - 1; continue; } } }
       const prevKey = mkey;
@@ -162,9 +167,8 @@ export class Renderer {
       this.times[L.id] = now() - t0;
       outs.set(L.id, out);
       if (L.out === "guide") { guides.set(L.id, out); gkeys.set(L.id, mkey); } else cur = out;
-      // cámara en vivo: la IA tarda; desde acá se sigue con el cuadro que generó el mapa, así imagen y mapa coinciden
-      if (this.paired) { cur = this.paired; this.paired = null; }
     }
+    this._pruneFlows();
     if (fb) E.pass("copy", fb.cur, {}, { uIn: cur });
     // 3) superposición final (marcador del punto seguido)
     if (f.post) {
@@ -191,7 +195,7 @@ export class Renderer {
       value: of => { if (!of) return null; if (of === "clip") return f.prog != null ? f.prog : null; const [a, b, c] = of.split(":");
         if (a === "pt") { const q = f.point && f.point(); return q ? q[b] : null; }
         if (a === "mac") { const m = this.macros && this.macros.get(b); return m ? m[c] : null; }
-        if (a === "blob") { const s = this.st.get(b); return s && s.blob && stack.some(x => x.id === b && x.on) ? blobValue(s.blob.list, c) : null; }
+        if (a === "blob") { const s = this.st.get(b); return s && (s.blob || s.objs) && stack.some(x => x.id === b && x.on) ? blobValue(s.blob ? s.blob.list : s.objs, c) : null; }
         if (a === "avg") { const t = guides.get(b); if (!t) return null; const k = "avg" + b; let q = this.memo && this.memo.find(x => x.kind === k); if (!q) { const px = this.E.readScaled(t, 16, 16); let n = 0; for (let j = 0; j < px.length; j += 4) n += px[j]; (this.memo ||= []).push(q = { kind: k, v: n / (px.length / 4) / 255 }); } return q.v; }
         return null; } };
   }
@@ -233,7 +237,7 @@ export class Renderer {
     const E = this.E, { W, H } = f, [wu, ws] = this._wrapU(L, f, guides), cfg = this.cfg || {}, u = { ...wu, ...uniformsFor(L, p), uStep: cfg.step || 1, uHasBase: cfg.base ? 1 : 0 }, s = { uIn: cur, ...ws, ...(cfg.base ? { uBase: cfg.base } : {}) }, under = cfg.base || cur;
     if (L.inp === "fb" && L.out !== "guide") u.uOp = Math.pow(L.op, cfg.step || 1); // la persistencia tampoco depende de los fps
     const guide = p.g && guides.get(p.g);
-    if (SINGLE.has(L.type)) { if (L.type === "displace") { s.uGuide = guide || cur; u.uHasGuide = guide ? 1 : 0; } this._fx(L.type, out, u, s); return; }
+    if (SINGLE.has(L.type)) { this._fx(L.type, out, u, s); return; }
     const st = this._state(L.id);
     switch (L.type) {
       case "halation": { const pyr = E.pyramid(cur, levelsFor(p.rad, W, H), { name: "bright", uniforms: { uThr: p.thr, uKnee: p.knee, uGray: 1, uSat: 1 } }); this.frameTex.push(pyr); this._fx("halation", out, u, { ...s, uA: pyr }); return; }
@@ -267,6 +271,13 @@ export class Renderer {
         else E.pass("copy", out, {}, { uIn: tmp });
         if (live) { E.pass("copy", im.cur, {}, { uIn: cur }); E.pass("copy", ac.cur, {}, { uIn: tmp }); }
         return; }
+      case "g_flow": case "mblur": { const fl = f.animating || f.isVideo || f.live ? this._flow(cur, cur === this.W0 ? "orig" : L.id, f) : null; this._fx(L.type, out, { ...u, uHasF: fl && !fl.cut ? 1 : 0, uStep: fl ? fl.k : 1 }, { ...s, uFlow: fl && fl.tex }); return; }
+      case "datamosh": {
+        const fl = f.animating ? this._flow(cur, cur === this.W0 ? "orig" : L.id, f) : null; if (!fl) { E.pass("copy", out, {}, { uIn: under }); return; }
+        const m = this._pair(st, "mosh", W, H, "rgba8"), tk = this._tick(st, f); this._swap(m, tk.isNew); const T = p.reset > 0 ? Math.floor((f.t || 0) / p.reset) : 0, rs = st.rs != null && T !== st.rs; if (tk.isNew) { st.rsNow = rs; st.rs = T; }
+        E.pass("mosh", m.cur, { uFrame: f.frame || 0, uHasF: fl.cut ? 0 : 1, uFirst: m.init ? 1 : 0, uAmt: p.amt, uBlock: Math.max(2, Math.round(p.block * Math.max(0.35, Math.min(W, H) / 1080))), uFresh: 1 - Math.exp(-tk.d / Math.max(0.05, p.hold)), uReset: st.rsNow ? 1 : 0 }, { uIn: cur, uB: m.prev, uFlow: fl.tex });
+        this._fx("datamosh", out, u, { ...s, uA: m.cur }); return; }
+      case "g_light": E.pass("g_light", out, { ...u, uHasGuide: guide ? 1 : 0 }, { ...s, uGuide: guide || cur }); return;
       case "g_depth": return this._depth(L, p, cur, out, f, st, u);
       case "g_seg": return this._seg(L, p, cur, out, f, st, u);
       case "pixelsort": {
@@ -278,12 +289,27 @@ export class Renderer {
       case "blobs": {
         if (st.lastT != null && (f.t || 0) < st.lastT - 1e-4) st.blob = null; // el video volvió a empezar
         st.blob ||= newBlobState(); const kb = this._tick(st, f).d * STEP;
+        if (p.src === "objs") { // las personas y objetos de la IA, con su identidad
+          const g = p.g && f.stack.find(x => x.id === p.g && x.on && x.type === "g_seg"), os = g && this.st.get(g.id), bw = Math.round(p.res), bh = Math.max(4, Math.round(bw * H / W));
+          blobsFromObjects(st.blob, p, (os && os.objs) || [], guide ? E.readScaled(guide, bw, bh) : null, bw, bh, f.frameKey, kb);
+          this._drawBlobs(st, p, cur, out, f, u, s, under); return; }
         const srcT = p.src === "guide" ? (guide || cur) : cur, bw = Math.round(p.res), bh = Math.max(4, Math.round(bw * H / W));
         detectBlobs(st.blob, p.src === "guide" ? { ...p, src: "guide" } : p, E.readScaled(srcT, bw, bh), bw, bh, f.frameKey, kb);
-        const c = this._ovCanvas(W, H), x = c.getContext("2d"); x.clearRect(0, 0, W, H);
-        let imgC = null; if (p.fill !== "none") imgC = this._toCanvas(cur);
-        drawBlobs(st.blob, x, W, H, p, f.frame || 0, imgC);
-        const ot = this._tmp(W, H, "rgba8"); E.upload(ot, c); E.pass("over", out, u, { ...s, uA: ot }); return; }
+        this._drawBlobs(st, p, cur, out, f, u, s, under); return; }
+      case "dither": { const u2 = { ...u }, s2 = { ...s }, m = p.mode;
+        if (p.colmode === "pal") { const pal = paletteOf(p), k = JSON.stringify(pal); u2.uPalN = pal.length; if (st.palK !== k) { const d = new Uint8Array(32).fill(255); pal.forEach((c, i) => { for (let j = 0; j < 3; j++) d[i * 4 + j] = c[j] * 255; }); if (!st.pal) { st.pal = E.tex(8, 1); E.live.delete(st.pal); } E.upload(st.pal, d, 8, 1); st.palK = k; } s2.uPal = st.pal; }
+        if (m === "ascii") { if (st.glyK !== p.ramp) { const g = glyphs(p.ramp); if (!st.gly) { st.gly = E.tex(g.c.width, g.c.height); E.live.delete(st.gly); } E.upload(st.gly, g.c); st.glyK = p.ramp; st.glyN = g.n; } u2.uGly = st.glyN; s2.uG = st.gly; }
+        if (m === "fs" || m === "atk") { const c = Math.max(lowMem() ? 2 : 1, p.px * Math.max(u.uU, 0.5)), w = Math.max(8, Math.round(W / c)), h = Math.max(8, Math.round(H / c)), px = E.readScaled(cur, w, h);
+          if (p.inv && p.colmode !== "ink") for (let i = 0; i < px.length; i++) if (i % 4 !== 3) px[i] = 255 - px[i];
+          let q; if (p.colmode === "orig") { q = new Uint8Array(w * h * 4); for (let k = 0; k < 3; k++) { const one = new Uint8Array(px.length); for (let i = 0; i < px.length; i += 4) one[i] = one[i + 1] = one[i + 2] = px[i + k]; const r = diffuse(one, w, h, m, null, p.levels, p.bias); for (let i = 0; i < px.length; i += 4) { q[i + k] = r[i]; q[i + 3] = 255; } } if (p.inv) for (let i = 0; i < q.length; i++) if (i % 4 !== 3) q[i] = 255 - q[i]; } else q = diffuse(px, w, h, m, p.colmode === "pal" ? paletteOf(p) : null, p.levels, p.bias);
+          const t = this._tmp(w, h, "rgba8"); E.upload(t, q, w, h); const big = this._tmp(W, H, "rgba8"); E.pass("blocks", big, {}, { uIn: t }); u2.uDiff = 1; s2.uD = big; } else u2.uDiff = 0;
+        this._fx("dither", out, u2, s2); return; }
+      case "glitch": this._fx("glitch", out, { ...u, uHasGuide: guide ? 1 : 0 }, { ...s, uGuide: guide }); return;
+      case "displace": case "fieldsort": { const fl = (p.mode === "flow" || p.field === "flow") && (f.animating || f.isVideo || f.live) ? this._flow(cur, cur === this.W0 ? "orig" : L.id, f) : null;
+        this._fx(L.type, out, { ...u, uHasGuide: guide ? 1 : 0, uHasF: fl && !fl.cut ? 1 : 0 }, { ...s, uGuide: guide || cur, uFlow: fl && fl.tex }); return; }
+      case "lut": { if (p.lut && st.lutK !== p.lut) { const px = lutPixels(p.lut); if (px) { if (!st.lut) { st.lut = E.tex(LUTN * LUTN, LUTN); E.live.delete(st.lut); } E.upload(st.lut, px, LUTN * LUTN, LUTN); } st.lutK = p.lut; }
+        this._fx("lut", out, { ...u, uHasL: p.lut && st.lut ? 1 : 0 }, { ...s, uA: st.lut }); return; }
+      case "particles": return this._particles(L, p, cur, out, f, st, u, s, guide);
       case "hud": {
         const c = this._ovCanvas(W, H), x = c.getContext("2d"); x.clearRect(0, 0, W, H);
         drawHud(x, W, H, p, f.meta, f.tSrc != null ? f.tSrc : f.t, f.frame || 0, f.fps || 30, isVideoish(f));
@@ -398,7 +424,7 @@ export class Renderer {
       if (tk.isNew) E.pass("copy", this._persist(st, "low", lw, lh), {}, { uIn: low }); }
     const tr = this._pair(st, "tr", W, H, "rgba16f"); if (tr.mode !== mode) { tr.mode = mode; tr.fresh = true; } if (tr.fresh) tr.n = 1; else if (tk.isNew) tr.n++;
     const dec = p.inf ? (mode === 1 ? (tr.n - 1) / tr.n : 1) : Math.exp(-tk.d / Math.max(0.02, p.dur * (mode === 1 ? 0.5 : 0.4))); // infinita = promedio de todo lo visto
-    const T = this._step(tr, tk.isNew, "trail", { uMode: mode, uThr: p.thr, uFade: p.inf ? 0 : tk.d / Math.max(0.05, p.dur), uDec: dec }, { uIn: cur, uC: mk || cur });
+    const T = this._step(tr, tk.isNew, "trail", { uMode: mode, uThr: p.thr, uFade: p.inf ? 0 : tk.d / Math.max(0.05, p.dur), uDec: dec, uHue: (p.hue || 0) / 360 * tk.d }, { uIn: cur, uC: mk || cur });
     E.pass("trails", out, { ...u, uMode: mode, uAmt: p.amt, uGain: p.gain }, { ...s, uB: T, uC: mk || cur });
   }
   _pal() {
@@ -406,40 +432,42 @@ export class Renderer {
     PAL_NAMES.forEach((n, r) => { const h = PAL_HEX[n]; for (let i = 0; i < 32; i++) for (let c = 0; c < 3; c++) d[(r * 32 + i) * 4 + c] = parseInt(h.substr((i * 3 + c) * 2, 2), 16); });
     this.palT = this.E.tex(32, 6); this.E.live.delete(this.palT); this.E.upload(this.palT, d, 32, 6); return this.palT;
   }
+  // manchas: los rellenos van en la GPU, uno por caja; el lienzo 2D queda solo para líneas y textos
+  _drawBlobs(st, p, cur, out, f, u, s, under) {
+    const E = this.E, { W, H } = f, B = st.blob, live = B.list.filter(b => !b.lost), KIND = { invert: 1, pixel: 2, tint: 3, blur: 4, glitch: 5, zoom: 6, spot: 7, dither: 8, mirror: 9, edges: 10 }, kind = KIND[p.fill] || 0; let base = cur, mt = null;
+    if (B.mask && (kind || p.view === "only")) { const [bw, bh] = B.dims, px = new Uint8Array(bw * bh * 4), ix = new Map(live.map((b, i) => [b.id, i])); for (let i = 0; i < bw * bh; i++) { const k = ix.get(B.lab[i]); if (k !== undefined) { px[i * 4] = 255; px[i * 4 + 1] = k; } } mt = this._tmp(bw, bh, "rgba8"); E.upload(mt, px, bw, bh); }
+    if (p.view === "only") { const m = this._tmp(W, H); E.pass("maskonly", m, {}, { uIn: mt }); E.pass("over", out, u, { ...s, uA: m }); return; }
+    if (kind && live.length) { const o = this._tmp(W, H), cm = this._common(f, 0), D = p.fill === "spot"; E.pass(D ? "dim" : "copy", o, { uK: 1 - (0.45 + p.famt * 0.5) }, { uIn: cur }); let bl = null; if (kind === 4) { bl = E.pyramid(cur, 2 + Math.round(p.famt * 4)); this.frameTex.push(bl); }
+      live.forEach((b, i) => { const pad = p.fshape === "mask" ? 2 : 0, x0 = Math.max(0, Math.floor(b.x * W) - pad), y0 = Math.max(0, Math.floor(b.y * H) - pad), w = Math.min(W - x0, Math.ceil(b.w * W) + pad * 2), h = Math.min(H - y0, Math.ceil(b.h * H) + pad * 2); if (w < 1 || h < 1) return;
+        E.passIn([x0, y0, w, h], "blobfill", o, { ...cm, uKind: D ? 0 : kind, uAmtB: p.famt, uId: i, uUseM: p.fshape === "mask" && mt ? 1 : 0, uBox: [b.x, b.y, b.w, b.h], uCol: hex3(blobColor(p, b.id)) }, { uIn: cur, uA: bl, uM: mt }); }); base = o; }
+    const c = this._ovCanvas(W, H), x = c.getContext("2d"); x.clearRect(0, 0, W, H); drawBlobs(B, x, W, H, { ...p, fill: "none" }, f.frame || 0, null);
+    const ot = this._tmp(W, H, "rgba8"); E.upload(ot, c);
+    if (base === cur) { E.pass("over", out, u, { ...s, uA: ot }); return; }
+    const all = this._tmp(W, H); E.pass("over", all, this._common(f, 0), { uIn: base, uA: ot }); E.pass("over", out, u, { ...s, uA: all });
+  }
+  _particles(L, p, cur, out, f, st, u, s, guide) {
+    const E = this.E, { W, H } = f, max = { "4k": 64, "16k": 128, "65k": 256 }[p.count] || 128, n = f.sync ? max : Math.min(max, lowMem() ? 64 : 128); // en vista previa de teléfonos con poca memoria, menos
+    if (!E.f32RT) { E.pass("copy", out, {}, { uIn: (this.cfg && this.cfg.base) || cur }); return; } // hace falta precisión para guardar posiciones
+    const tk = this._tick(st, f), P = this._pair(st, "part" + n, n, n, "rgba32f"), fl = f.animating ? this._flow(cur, cur === this.W0 ? "orig" : L.id, f) : null, a = p.ang * Math.PI / 180, asp = W / H, steps = tk.isNew ? (P.fresh ? 1 : 1) : 0;
+    this._swap(P, tk.isNew); const lp = p.count === "4k" ? 1 : p.count === "16k" ? 0.75 : 0.55, src = p.src === "guide" && guide ? guide : cur;
+    E.pass("p_step", P.cur, { uFrame: f.frame || 0, uT: f.t, uSeed: seedOf(L.id), uFirst: P.init ? 1 : 0, uHasF: fl && !fl.cut ? 1 : 0, uDt: tk.d, uLife: p.life, uCarry: p.carry, uTurb: p.turb, uScale: p.scale, uSrcM: ["move", "bright", "edges", "guide", "all"].indexOf(p.src), uWind: [Math.cos(a) * p.force * 0.6 / asp, Math.sin(a) * p.force * 0.6] }, { uB: P.prev, uS: src, uFlow: fl && fl.tex });
+    const q = this._pair(st, "draw", W, H, "rgba16f"); this._swap(q, tk.isNew); E.pass("p_fade", q.cur, { uK: q.init || !p.trail ? 0 : Math.pow(p.trail, tk.d * STEP) }, { uB: q.prev });
+    const add = p.pblend !== "over", col = LIGHT.get(p.col); E.points("part", q.cur, n * n, { uSize: p.size * Math.max(u.uU, 0.3) * 2 * lp, uMode: p.col === "img" ? 0 : p.col === "age" ? 1 : 2, uCol: col ? hex3(col) : [1, 1, 1], uShape: ["dot", "sq", "ring", "star"].indexOf(p.shape), uAdd: add ? 1 : 0 }, { uP: P.cur, uC: cur }, add ? "add" : "over");
+    E.pass("partmix", out, { ...u, uBr: add ? p.bright * (p.trail ? 0.75 : 1) : 1 }, { ...s, uA: q.cur });
+  }
   _toCanvas(t) { const c = this.img; if (c.width !== t.w || c.height !== t.h) { c.width = t.w; c.height = t.h; }
     const px = this.E.read(t); c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.length), t.w, t.h), 0, 0); return c; }
 
   // ---------- IA: profundidad ----------
   async _depth(L, p, cur, out, f, st, u) {
     const E = this.E, key = p.model === "fast" ? "depthFast" : "depth", res = +p.mres || 266;
-    const fk = f.inKey + "|" + key + "|" + res;
-    const want = st.depthKey !== fk && (!f.sync || !st.map || ((f.frame || 0) % Math.max(1, p.every | 0, f.mlEvery || 1) === 0) || !isVideoish(f));
-    const pair = f.live && !f.sync, ck = this._mapKey(L, p, f, "d|" + key + "|" + res);
-    if (ck && this._fromCache(L, st, ck)) st.depthKey = fk; // ya calculado para este cuadro: no se vuelve a pedir a la IA
-    const want2 = st.depthKey !== fk && want;
-    // en la vista previa, una sola inferencia a la vez: si no, cada cuadro encola otra y el mapa se atrasa cada vez más
-    if (want2 && (f.sync || !st.pending)) {
-      const [mw, mh] = ML.depthInputSize(key, f.W, f.H, res), rgba = E.readScaled(cur, mw, mh);
-      const snap = pair ? this._snap(st, cur) : null;
-      const job = this._once("d|" + key + "|" + mw + "|" + mh, cur, () => ML.depthRaw(key, rgba, mw, mh)).then(r => {
-        if (st.dead) return;
-        if (snap) st.shown = snap;
-        const live = isVideoish(f) && st.map;
-        let lo = r.lo, hi = r.hi; if (live && st.lo != null) { lo = st.lo + (lo - st.lo) * 0.3; hi = st.hi + (hi - st.hi) * 0.3; } st.lo = lo; st.hi = hi;
-        const n = r.w * r.h, k = 1 / Math.max(1e-6, hi - lo), lag = st.mapT == null ? 0 : Math.abs((f.t || 0) - st.mapT) * STEP / Math.max(1, p.every | 0), tw = pair ? 0 : Math.pow(clamp(p.temporal, 0, 0.9), lag > 0 ? Math.min(30, lag) : 1), blend = isVideoish(f) && st.raw && st.raw.length === n && tw > 0;
-        const v = new Float32Array(n); for (let i = 0; i < n; i++) { let x = (r.data[i] - lo) * k; x = x < 0 ? 0 : x > 1 ? 1 : x; v[i] = blend ? st.raw[i] * tw + x * (1 - tw) : x; }
-        st.raw = v; st.mapT = f.t || 0; const px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { const b = (v[i] * 255) | 0; px[j] = px[j + 1] = px[j + 2] = b; px[j + 3] = 255; }
-        if (!st.map || st.map.w !== r.w || st.map.h !== r.h) { if (st.map) E.destroy(st.map); st.map = E.tex(r.w, r.h); E.live.delete(st.map); }
-        E.upload(st.map, px, r.w, r.h); st.depthKey = fk; this.asyncVer.set(L.id, (this.asyncVer.get(L.id) || 0) + 1);
-        if (ck) { this._toCache(ck, px, r.w, r.h, null); st.ck = ck; }
-      });
-      if (f.sync) await job;
-      else { st.pending = job.catch(e => console.warn(e)).finally(() => { st.pending = null; this.onAsync(L.id); }); st.depthKey = "pendiente:" + fk; }
-    }
+    await this._aiMap(L, p, cur, f, st, "d|" + key + "|" + res, () => ML.model(key).ms || 0, async () => {
+      const [mw, mh] = ML.depthInputSize(key, f.W, f.H, res), rgba = E.readScaled(cur, mw, mh), r = await this._once("d|" + key + "|" + mw + "|" + mh, cur, () => ML.depthRaw(key, rgba, mw, mh));
+      let lo = r.lo, hi = r.hi; if (isVideoish(f) && st.lo != null && !st.stale) { lo = st.lo + (lo - st.lo) * 0.3; hi = st.hi + (hi - st.hi) * 0.3; } st.lo = lo; st.hi = hi;
+      const n = r.w * r.h, k = 255 / Math.max(1e-6, hi - lo), px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { const x = (r.data[i] - lo) * k; px[j] = px[j + 1] = px[j + 2] = x < 0 ? 0 : x > 255 ? 255 : x; px[j + 3] = 255; }
+      return { px, w: r.w, h: r.h, xf: [1, 1, 0, 0] }; });
     if (!st.map) return this._neutral(out);
-    if (pair) cur = this._pairWith(st, cur, f);
-    const tmp = p.smooth > 0 ? this._tmp(f.W, f.H) : out;
-    E.pass("g_map", tmp, { ...u, uMode: 0, uXf: [1, 1, 0, 0], uOp: 1, uBlend: 0, uMaskMode: 0 }, { uIn: cur, uA: st.map });
+    const tmp = p.smooth > 0 ? this._tmp(f.W, f.H) : out; this._drawMap(st, p, 0, cur, tmp, f, u);
     if (p.smooth > 0) { const pyr = E.pyramid(tmp, Math.max(1, Math.round(p.smooth * 5))); this.frameTex.push(pyr); E.pass("blur", out, this._common(f, 0), { uIn: tmp, uA: pyr }); }
   }
   // recorte elegido a mano (tocando la imagen): la máscara está sobre el cuadro original y se encuadra igual que la imagen
@@ -464,20 +492,10 @@ export class Renderer {
     return kind + "|" + f.mapSrc + "|" + Math.round((f.mapT || 0) * 60) + "|" + (f.subframes ? f.subframes.length : 0) + "|" +
       [r(v.cx / f.srcW), r(v.cy / f.srcH), r(v.sw / f.srcW), r((v.sh || 0) / f.srcH), r(v.angle || 0), v.fill || "", f.mirror ? 1 : 0, r(f.W / f.H)].join(",");
   }
-  _fromCache(L, st, ck) {
-    if (st.ck === ck && st.map) return true;
-    const c = this.maps.get(ck); if (!c) return false;
-    this.maps.delete(ck); this.maps.set(ck, c); // más reciente al final
-    const E = this.E, n = c.w * c.h, px = new Uint8Array(n * 4);
-    for (let i = 0, j = 0; i < n; i++, j += 4) { px[j] = px[j + 1] = px[j + 2] = c.g[i]; px[j + 3] = 255; }
-    if (!st.map || st.map.w !== c.w || st.map.h !== c.h) { if (st.map) E.destroy(st.map); st.map = E.tex(c.w, c.h); E.live.delete(st.map); }
-    E.upload(st.map, px, c.w, c.h); if (c.xf) st.xf = c.xf; st.ck = ck; this.asyncVer.set(L.id, (this.asyncVer.get(L.id) || 0) + 1);
-    return true;
-  }
-  _toCache(ck, px, w, h, xf) {
-    const n = w * h, g = new Uint8Array(n); for (let i = 0; i < n; i++) g[i] = px[i * 4];
+  _toCache(ck, px, w, h, xf, ch = 1, objs = null) {
+    const n = w * h, g = new Uint8Array(n * ch); for (let i = 0; i < n; i++) { g[i * ch] = px[i * 4]; if (ch > 1) g[i * ch + 1] = px[i * 4 + 1]; }
     const old = this.maps.get(ck); if (old) { this.mapBytes -= old.g.length; this.maps.delete(ck); }
-    this.maps.set(ck, { g, w, h, xf }); this.mapBytes += n;
+    this.maps.set(ck, { g, w, h, xf, ch, objs: objs && objs.map(o => ({ ...o, d: null, sig: null })) }); this.mapBytes += g.length;
     for (const [k, c] of this.maps) { if (this.mapBytes <= MAP_BUDGET) break; this.maps.delete(k); this.mapBytes -= c.g.length; } // descarta los más viejos
   }
   // cuántos mapas hay guardados de un tipo ("d" profundidad, "s" segmentación) y borrarlos
@@ -489,43 +507,27 @@ export class Renderer {
     const m = this.memo ||= []; const hit = m.find(x => x.kind === kind && x.cur === cur); if (hit) return hit.job;
     const job = run(); m.push({ kind, cur, job }); return job;
   }
-  // copia del cuadro que entra a la IA (dos texturas que se alternan: la que se muestra y la que se está procesando)
-  _snap(st, cur) {
-    const E = this.E, n = st.shown === st.snapA ? "snapB" : "snapA";
-    if (st[n] && (st[n].w !== cur.w || st[n].h !== cur.h)) { E.destroy(st[n]); if (st.shown === st[n]) st.shown = null; st[n] = null; }
-    if (!st[n]) { st[n] = E.tex(cur.w, cur.h); E.live.delete(st[n]); }
-    E.pass("copy", st[n], {}, { uIn: cur }); return st[n];
-  }
-  // el cuadro que va con el mapa actual (reescalado si la vista previa cambió de tamaño); si todavía no hay, el cuadro de ahora
-  _pairWith(st, cur, f) {
-    let t = st.shown; if (!t || !t.t) return cur;
-    if (t.w !== f.W || t.h !== f.H) { const n = this._tmp(f.W, f.H); this.E.pass("copy", n, {}, { uIn: t }); t = n; }
-    this.paired = t; return t;
-  }
   _neutral(out) { this.E.pass("solid", out, { uC: [0.5, 0.5, 0.5, 1] }); } // mapa gris mientras la IA todavía no respondió
 
   // ---------- IA: segmentación ----------
   async _seg(L, p, cur, out, f, st, u) {
     if (p.target === "pick") return this._pick(L, p, cur, out, f, st, u);
-    const E = this.E, S = f.sync ? 480 : 320, fk = f.inKey + "|" + S + "|" + p.target + "|" + p.conf;
-    const ck = this._mapKey(L, p, f, "s|" + S + "|" + p.target + "|" + p.conf);
-    if (ck && this._fromCache(L, st, ck)) st.segKey = fk;
-    if (st.segKey !== fk && (f.sync || !st.pending) && !(f.sync && st.map && isVideoish(f) && (f.frame || 0) % (f.mlEvery || 1))) {
-      const r = Math.min(S / f.W, S / f.H), nw = Math.max(1, Math.round(f.W * r)), nh = Math.max(1, Math.round(f.H * r));
-      const lb = ML.letterbox(E.readScaled(cur, nw, nh), nw, nh, S), snap = f.live && !f.sync ? this._snap(st, cur) : null;
-      const job = this._once("s|" + S, cur, () => ML.segRaw(lb.data, S)).then(raw => ML.segment(lb.data, S, { conf: p.conf, target: p.target, raw })).then(res => {
-        if (st.dead) return;
-        if (snap) st.shown = snap;
-        const n = res.MW * res.MH, px = new Uint8Array(n * 4); for (let i = 0, j = 0; i < n; i++, j += 4) { px[j] = px[j + 1] = px[j + 2] = res.mask[i]; px[j + 3] = 255; }
-        if (!st.map || st.map.w !== res.MW || st.map.h !== res.MH) { if (st.map) E.destroy(st.map); st.map = E.tex(res.MW, res.MH); E.live.delete(st.map); }
-        E.upload(st.map, px, res.MW, res.MH); st.xf = [nw / S, nh / S, lb.dx / S, lb.dy / S]; st.segKey = fk; this.asyncVer.set(L.id, (this.asyncVer.get(L.id) || 0) + 1);
-        if (ck) { this._toCache(ck, px, res.MW, res.MH, st.xf); st.ck = ck; }
-      });
-      if (f.sync) await job; else { st.pending = job.catch(e => console.warn(e)).finally(() => { st.pending = null; this.onAsync(L.id); }); st.segKey = "pendiente:" + fk; }
-    }
+    const E = this.E, slow = ML.isSlow(), mate = f.sync && f.stack.find(l => l.on && l.type === "clones"); // con Clones en la pila se usa su tamaño: así la detección se hace una sola vez
+    const S = p.res && p.res !== "auto" ? (f.sync ? +p.res : Math.min(+p.res, slow ? 256 : 320)) : f.sync ? (mate ? +mate.p.res || 480 : slow ? 320 : 480) : slow ? 256 : 320;
+    const which = p.target === "largest" ? 0 : +p.which || 0, tone = p.target !== "largest" && p.tone === "id"; st.tone = tone;
+    await this._aiMap(L, p, cur, f, st, "s|" + S + "|" + p.target + "|" + p.conf + "|" + which + (which ? p.order : "") + (tone ? "id" : ""), () => ML.model("seg").ms || 0, async () => {
+      const r = Math.min(S / f.W, S / f.H), nw = Math.max(1, Math.round(f.W * r)), nh = Math.max(1, Math.round(f.H * r)), lb = ML.letterbox(E.readScaled(cur, nw, nh), nw, nh, S), xf = [nw / S, nh / S, lb.dx / S, lb.dy / S];
+      const raw = await this._once("s|" + S, cur, () => ML.segRaw(lb.data, S)), R = await ML.segDetect(lb.data, S, { conf: p.conf, maxDet: 12, raw });
+      // objetos con identidad: sirven para elegir uno, para el tono y como valores (cantidad, posición, tamaño, velocidad)
+      const dets = R.dets.filter(d => p.target !== "person" || d.cls === 0); for (const d of dets) { d.b = [(d.l[0] - lb.dx) / nw, (d.l[1] - lb.dy) / nh, (d.l[2] - lb.dx) / nw, (d.l[3] - lb.dy) / nh]; d.mask = ML.detMask(R, d); d.sig = ML.maskSig(R, d, lb.data); let q = 0; for (const v of d.mask.a) if (v > 127) q++; d.a = q / (R.MW * R.MH * xf[0] * xf[1]); }
+      const t = f.t || 0; if (!st.tr || st.stale || t < st.trT - 1e-4) st.tr = { n: 0, list: [] }; const objs = trackObjects(st.tr, dets, Math.max(0.5, st.trT != null ? (t - st.trT) * STEP : 1)); st.trT = t;
+      const n = R.MW * R.MH, px = new Uint8Array(n * 4); let m;
+      if (!which && !tone) { m = (await ML.segment(lb.data, S, { conf: p.conf, target: p.target, raw })).mask; for (let i = 0, j = 0; i < n; i++, j += 4) { px[j] = px[j + 1] = px[j + 2] = m[i]; px[j + 3] = 255; } return { px, w: R.MW, h: R.MH, xf, objs }; }
+      let sel = objs.filter(o => p.order === "seen" || o.d); if (which) { sel.sort(p.order === "size" ? (a, b) => b.a - a.a : p.order === "x" ? (a, b) => a.cx - b.cx : (a, b) => a.id - b.id); sel = sel.slice(which - 1, which); }
+      for (const o of sel) { if (!o.d) continue; const v = tone ? 0.2 + 0.8 * ((o.id * 0.618034 + 0.38) % 1) : 1, k = o.d.mask; for (let y = 0; y < k.h; y++) for (let x = 0; x < k.w; x++) { const al = k.a[y * k.w + x], j = ((k.y0 + y) * R.MW + k.x0 + x) * 4; if (al > px[j]) { px[j] = px[j + 2] = al; px[j + 1] = al * v; } } }
+      for (let j = 3; j < px.length; j += 4) px[j] = 255; return { px, w: R.MW, h: R.MH, xf, ch: tone ? 2 : 1, objs }; });
     if (!st.map) return this._neutral(out);
-    if (f.live && !f.sync) cur = this._pairWith(st, cur, f);
-    E.pass("g_map", out, { ...u, uMode: 1, uXf: st.xf, uOp: 1, uBlend: 0, uMaskMode: 0 }, { uIn: cur, uA: st.map });
+    this._drawMap(st, p, 1, cur, out, f, u);
   }
 
   // ---------- clones (video): recorte del sujeto y copias atrasadas ----------
@@ -558,3 +560,4 @@ export class Renderer {
     const ot = this._tmp(W, H, "rgba8"); E.upload(ot, c); E.pass("over", out, u, { ...s, uA: ot });
   }
 }
+Object.assign(Renderer.prototype, flowMethods);

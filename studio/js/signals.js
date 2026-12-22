@@ -9,9 +9,9 @@ import { DEFS } from "./catalog.js";
 
 // ---------- qué controles aceptan un mapa ----------
 // Tienen que leerse en el shader final de la capa; los que se usan en pasadas previas (radios, umbrales) solo aceptan números.
-const FINAL = { halation: "amt ring sat", glow: "amt sat", flare: "amt streak", echo: "decay zoom rot dx dy hue", slitscan: "dur pos", tdisp: "dur", depthfx: "amt focus range lines", lightfx: "amt hue spread planes relief shine thr grain glow" };
-const SINGLE = "grade grain dispersion vignette sharpen riso dither glitch displace xform".split(" ");
-const NOT = { glitch: "speed seed block", dispersion: "steps", riso: "hsize", vignette: "", grain: "" };
+const FINAL = { halation: "amt ring sat", glow: "amt sat", flare: "amt streak", echo: "decay zoom rot dx dy hue", slitscan: "dur pos curve", tdisp: "dur curve", lut: "amt", mblur: "amt", depthfx: "amt focus range lines", lightfx: "amt hue spread planes relief shine thr grain glow" };
+const SINGLE = "grade grain dispersion vignette sharpen riso dither glitch displace xform curves risosep fieldsort".split(" ");
+const NOT = { glitch: "speed seed block", dispersion: "steps", riso: "hsize", risosep: "hsize n", vignette: "", grain: "" };
 export function mapKeys(type) {
   if (FINAL[type]) return FINAL[type].split(" ");
   if (!SINGLE.includes(type)) return [];

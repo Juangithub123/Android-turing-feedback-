@@ -36,7 +36,7 @@ export function cropRect(it, fmt) {
 export function outSize(it, fmt, size) {
   const rect = cropRect(it, fmt), r = rect.sw / rect.sh, short = Math.min(size, Math.round(Math.min(rect.sw, rect.sh)));
   let W, H; if (r >= 1) { H = short; W = short * r; } else { W = short; H = short / r; }
-  if (fmt === "orig") { const k = Math.min(1, (size === 1080 ? 1920 : 3840) / Math.max(rect.sw, rect.sh)); W = rect.sw * k; H = rect.sh * k; }
+  if (fmt === "orig") { const k = Math.min(1, (size === 720 ? 1280 : size === 1080 ? 1920 : 3840) / Math.max(rect.sw, rect.sh)); W = rect.sw * k; H = rect.sh * k; }
   if (it.kind !== "img") { const k = Math.min(1, 1920 / Math.max(W, H)); W *= k; H *= k; }
   return [even(W), even(H)];
 }

@@ -138,10 +138,12 @@ export function detectBlobs(st, b, d, bw, bh, frame, k = 1) {
     const a = cnt / n; if (a >= b.min && a <= b.maxa) found.push({ cid, x: x0 / bw, y: y0 / bh, w: (x1 - x0 + 1) / bw, h: (y1 - y0 + 1) / bh, cx: sx / cnt / bw, cy: sy / cnt / bh, a }); }
   found.sort((p, q) => q.a - p.a); const keep = found.slice(0, b.max);
   const used = new Set(), next = [], sm = Math.pow(b.smooth, k), jump = b.jump * Math.min(3, Math.max(1, k));
-  for (const f of keep) { let best = null, bd = jump;
-    for (const o of st.list) { if (used.has(o.id)) continue; const dd = Math.hypot(o.cx + o.vx * k - f.cx, o.cy + o.vy * k - f.cy); if (dd < bd) { bd = dd; best = o; } }
+  // se arman todas las parejas posibles y gana la mejor de todas, no la primera: dos manchas que se cruzan no se cambian el número
+  const pairs = [], mate = new Map(); for (const f of keep) for (const o of st.list) { const dd = Math.hypot(o.cx + o.vx * k - f.cx, o.cy + o.vy * k - f.cy); if (dd < jump) pairs.push([dd + 0.03 * Math.abs(Math.log((f.a + 1e-5) / (o.a + 1e-5))), f, o]); }
+  pairs.sort((a, b) => a[0] - b[0]); for (const [, f, o] of pairs) if (!mate.has(f) && !used.has(o.id)) { mate.set(f, o); used.add(o.id); }
+  for (const f of keep) { const best = mate.get(f);
     if (best) { used.add(best.id); const L = q => best[q] * sm + f[q] * (1 - sm);
-      next.push({ ...f, id: best.id, vx: (f.cx - best.cx) / k, vy: (f.cy - best.cy) / k, x: L("x"), y: L("y"), w: L("w"), h: L("h"), cx: L("cx"), cy: L("cy"), age: best.age + 1, lost: 0 }); }
+      next.push({ ...f, id: best.id, vx: best.vx * 0.5 + (f.cx - best.cx) / k * 0.5, vy: best.vy * 0.5 + (f.cy - best.cy) / k * 0.5, x: L("x"), y: L("y"), w: L("w"), h: L("h"), cx: L("cx"), cy: L("cy"), age: best.age + 1, lost: 0 }); }
     else next.push({ ...f, id: st.next++, vx: 0, vy: 0, age: 0, lost: 0 }); }
   for (const o of st.list) if (!used.has(o.id) && o.lost + k <= b.persist + 1e-6) next.push({ ...o, cid: -1, lost: o.lost + k, cx: o.cx + o.vx * k, cy: o.cy + o.vy * k, x: o.x + o.vx * k, y: o.y + o.vy * k });
   st.list = next;
@@ -153,8 +155,16 @@ export function detectBlobs(st, b, d, bw, bh, frame, k = 1) {
   for (let i = 0; i < n; i++) { const f = keepC.get(lab[i]); if (f) { st.mask[i] = 1; st.lab[i] = f.id; } }
   st.dims = [bw, bh];
 }
+// las mismas manchas, pero a partir de los objetos que siguió la IA. m: la máscara leída a bw×bh
+export function blobsFromObjects(st, b, objs, m, bw, bh, frame, k) {
+  const fresh = frame !== st.frame; st.frame = frame; if (fresh) st.clock = (st.clock || 0) + k; const T = st.clock || 0, sm = Math.pow(b.smooth, k), old = new Map(st.list.map(o => [o.id, o]));
+  st.list = objs.filter(o => o.lost <= b.persist && o.a >= b.min * 0.2).sort((p, q) => q.a - p.a).slice(0, b.max).map(o => { const w = o.b[2] - o.b[0], h = o.b[3] - o.b[1], n = { id: o.id, cid: 1, x: o.b[0], y: o.b[1], w, h, cx: o.cx, cy: o.cy, a: o.a, vx: o.vx, vy: o.vy, lost: o.lost, age: 1 }, q = old.get(o.id); if (q && fresh) for (const c of ["x", "y", "w", "h", "cx", "cy"]) n[c] = q[c] * sm + n[c] * (1 - sm); else if (q) return q; return n; });
+  const ids = new Set(st.list.map(o => o.id)); if (fresh) for (const o of st.list) { const tr = st.trails.get(o.id) || []; tr.push([o.cx, o.cy, T]); while (tr.length > 1 && tr[0][2] <= T - Math.max(1, b.trail) + 1e-6) tr.shift(); st.trails.set(o.id, tr); } for (const q of [...st.trails.keys()]) if (!ids.has(q)) st.trails.delete(q);
+  const n = bw * bh; st.dims = [bw, bh]; st.mask = new Uint8Array(n); st.lab = new Int32Array(n); if (!m) return; const small = [...st.list].filter(o => !o.lost).sort((p, q) => p.a - q.a);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { const i = y * bw + x; if (m[i * 4] < 100) continue; const u = (x + 0.5) / bw, v = (y + 0.5) / bh; let best = 0, bd = 9; for (const o of small) { if (u < o.x - 0.01 || v < o.y - 0.01 || u > o.x + o.w + 0.01 || v > o.y + o.h + 0.01) continue; const d = Math.hypot((u - o.cx) / o.w, (v - o.cy) / o.h); if (d < bd) { bd = d; best = o.id; } } if (best) { st.mask[i] = 1; st.lab[i] = best; } }
+}
 const BLOB_INKS = ["#ffb547", "#0078bf", "#ff48b0", "#00a95c", "#ff6c2f", "#765ba7", "#ffe800", "#00838a"];
-const blobColor = (b, id) => b.colMode === "ids" ? BLOB_INKS[(id - 1) % BLOB_INKS.length] : find(HUDCOLS, b.col)[2];
+export const blobColor = (b, id) => b.colMode === "ids" ? BLOB_INKS[(id - 1) % BLOB_INKS.length] : find(HUDCOLS, b.col)[2];
 const tmp = { m: document.createElement("canvas"), fx: document.createElement("canvas"), mk: document.createElement("canvas") };
 function paintMask(st, b, mode, single) {
   const [bw, bh] = st.dims, c = tmp.m; if (c.width !== bw || c.height !== bh) { c.width = bw; c.height = bh; }

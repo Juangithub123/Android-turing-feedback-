@@ -121,6 +121,9 @@ export async function runBench({ E, ML, getMB, hasWebCodecs, VERSION }, onp = ()
       let tm; const dec = (async () => { for await (const fr of sink.canvases()) { if (fr) m++; } })();
       await Promise.race([dec, new Promise((_, rej) => tm = setTimeout(() => rej(new Error("el decodificador de video dejó de responder")), 60000))]).finally(() => clearTimeout(tm));
       res.video.decFps = m / (now() - t1) * 1000;
+      // el mismo video, directo a la placa: dice si lo lento es decodificar o copiar a un lienzo
+      try { await step(0.95, "Decodificando directo a la placa"); const s2 = new MB.VideoSampleSink(vt), tg = E.tex(540, 676, "rgba8", true); E.live.delete(tg); let k = 0; const t2 = now();
+        const d2 = (async () => { for await (const q of s2.samples()) { const fr = q.toVideoFrame(); E.uploadFrame(tg, fr, 0); fr.close(); q.close(); k++; } E.finish(); })(); await Promise.race([d2, sleep(60000).then(() => { throw new Error("no respondió"); })]); res.video.gpuFps = k / (now() - t2) * 1000; E.destroy(tg); } catch (e) { res.video.gpuErr = e.message; }
     } catch (e) { res.video.err = e.message; }
   } else res.video = { err: "sin WebCodecs: se exporta grabando en tiempo real" };
   onp(1, "Listo");
@@ -146,7 +149,7 @@ export function benchText(r) {
     if (v.err) { L.push("  " + lab[k] + ": " + v.err); continue; }
     for (const [ep, x] of Object.entries(v)) L.push("  " + lab[k] + " " + (ep === "webgpu" ? "GPU" : "CPU") + ": " + (x.err ? "error: " + x.err : f0(x.create) + " / " + f0(x.first) + " / " + f0(x.ms) + " (" + x.size + ")"));
   }
-  L.push(""); L.push("Video: " + (r.video.err ? r.video.err : "códec " + r.video.codec + " · codifica " + r.video.encFps.toFixed(1) + " cuadros/s a 1080×1350" + (r.video.hw === "software" ? " (por software)" : "") + (r.video.note ? " · " + r.video.note : "") + (r.video.decFps ? " · decodifica " + r.video.decFps.toFixed(1) + " cuadros/s" : "")));
+  L.push(""); L.push("Video: " + (r.video.err ? r.video.err : "códec " + r.video.codec + " · codifica " + r.video.encFps.toFixed(1) + " cuadros/s a 1080×1350" + (r.video.hw === "software" ? " (por software)" : "") + (r.video.note ? " · " + r.video.note : "") + (r.video.decFps ? " · decodifica " + r.video.decFps.toFixed(1) + " cuadros/s con lienzo" + (r.video.gpuFps ? ", " + r.video.gpuFps.toFixed(1) + " directo a la placa" : r.video.gpuErr ? " (directo: " + r.video.gpuErr + ")" : "") : "")));
   const rec = recommend(r); L.push(""); L.push("Recomendación: " + rec.text);
   return L.join("\n");
 }
@@ -169,6 +172,8 @@ export function recommend(r) {
   if (r.video && r.video.encFps) t.push("Exportar: ~" + Math.round(Math.min(r.video.encFps, 1000 / Math.max(1, (r.gpu[1280] || {}).pelicula || 30))) + " cuadros/s con un look tipo película.");
   const sortGpu = r.gpu.sort540 != null && r.cpu.sort540 != null ? r.gpu.sort540 < r.cpu.sort540 : null;
   if (sortGpu != null) t.push("Pixel sorting en " + (sortGpu ? "GPU" : "CPU") + " (~" + f0(sortGpu ? r.gpu.sort540 : r.cpu.sort540) + " ms a 540×675).");
+  const size = r.video && r.video.encFps && r.video.encFps < 14 ? 720 : 0, vread = r.video && r.video.gpuFps ? (r.video.gpuFps >= (r.video.decFps || 0) * 0.9 ? "gpu" : "canvas") : r.video && r.video.gpuErr ? "canvas" : null;
+  if (size) t.push("Exportar video en Liviana (720): este codificador va a " + r.video.encFps.toFixed(0) + " cuadros/s en 1080.");
   if (!r.device.coi) t.push("Recargá la página para activar la IA multinúcleo.");
-  return { autoScale, prev, ep, sortGpu, text: t.join(" ") };
+  return { autoScale, prev, ep, sortGpu, size, vread, text: t.join(" ") };
 }
