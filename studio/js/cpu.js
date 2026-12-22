@@ -99,8 +99,11 @@ function boxBlur(g, w, h, it) { let a = g, b = new Float32Array(g.length);
       for (let yy = Math.max(0, y - 1); yy <= Math.min(h - 1, y + 1); yy++) for (let xx = Math.max(0, x - 1); xx <= Math.min(w - 1, x + 1); xx++) { s += a[yy * w + xx]; c++; }
       b[y * w + x] = s / c; } [a, b] = [b, a]; } return a; }
 export function newBlobState() { return { prev: null, acc: null, list: [], next: 1, trails: new Map(), mask: null, lab: null, dims: [1, 1], frame: null, base: null }; }
-// st: estado de la capa; b: parámetros; d: RGBA de bw×bh (imagen o guía); frame: identificador del cuadro
-export function detectBlobs(st, b, d, bw, bh, frame) {
+// st: estado de la capa; b: parámetros; d: RGBA de bw×bh (imagen o guía); frame: identificador del cuadro.
+// k: cuántos treintavos de segundo pasaron desde el cuadro anterior. Memoria, persistencia, estela y velocidad se miden en
+// esa unidad, así el resultado no depende de los cuadros por segundo.
+export function detectBlobs(st, b, d, bw, bh, frame, k = 1) {
+  const mem = Math.pow(b.memory, k), T = (st.clock = frame !== st.frame || !st.base ? (st.clock || 0) + k : st.clock || 0);
   if (frame !== st.frame || !st.base) { st.frame = frame; st.base = { g: st.prev, acc: st.acc, list: st.list, next: st.next, trails: new Map([...st.trails].map(([k, v]) => [k, v.slice()])) }; }
   else { st.prev = st.base.g; st.acc = st.base.acc; st.list = st.base.list; st.next = st.base.next; st.trails = new Map([...st.base.trails].map(([k, v]) => [k, v.slice()])); }
   if (st.acc) st.acc = Float32Array.from(st.acc);
@@ -110,7 +113,7 @@ export function detectBlobs(st, b, d, bw, bh, frame) {
   if (st.prev && st.prev.length !== n) st.prev = st.acc = null;
   switch (b.src) {
     case "motion": { if (!st.acc) st.acc = new Float32Array(n);
-      for (let i = 0; i < n; i++) { const df = st.prev ? Math.min(1, Math.abs(g[i] - st.prev[i]) * 4) : 0; st.acc[i] = Math.max(df, st.acc[i] * b.memory); val[i] = st.acc[i]; }
+      for (let i = 0; i < n; i++) { const df = st.prev ? Math.min(1, Math.abs(g[i] - st.prev[i]) * 4) : 0; st.acc[i] = Math.max(df, st.acc[i] * mem); val[i] = st.acc[i]; }
       st.prev = g; break; }
     case "bright": case "guide": for (let i = 0; i < n; i++) val[i] = g[i]; break;
     case "dark": for (let i = 0; i < n; i++) val[i] = 1 - g[i]; break;
@@ -134,16 +137,16 @@ export function detectBlobs(st, b, d, bw, bh, frame) {
       if (y > 0 && mk[q - bw] && !lab[q - bw]) { lab[q - bw] = cid; stk[sp++] = q - bw; } if (y < bh - 1 && mk[q + bw] && !lab[q + bw]) { lab[q + bw] = cid; stk[sp++] = q + bw; } }
     const a = cnt / n; if (a >= b.min && a <= b.maxa) found.push({ cid, x: x0 / bw, y: y0 / bh, w: (x1 - x0 + 1) / bw, h: (y1 - y0 + 1) / bh, cx: sx / cnt / bw, cy: sy / cnt / bh, a }); }
   found.sort((p, q) => q.a - p.a); const keep = found.slice(0, b.max);
-  const used = new Set(), next = [], sm = b.smooth;
-  for (const f of keep) { let best = null, bd = b.jump;
-    for (const o of st.list) { if (used.has(o.id)) continue; const dd = Math.hypot(o.cx + o.vx - f.cx, o.cy + o.vy - f.cy); if (dd < bd) { bd = dd; best = o; } }
-    if (best) { used.add(best.id); const L = k => best[k] * sm + f[k] * (1 - sm);
-      next.push({ ...f, id: best.id, vx: f.cx - best.cx, vy: f.cy - best.cy, x: L("x"), y: L("y"), w: L("w"), h: L("h"), cx: L("cx"), cy: L("cy"), age: best.age + 1, lost: 0 }); }
+  const used = new Set(), next = [], sm = Math.pow(b.smooth, k), jump = b.jump * Math.min(3, Math.max(1, k));
+  for (const f of keep) { let best = null, bd = jump;
+    for (const o of st.list) { if (used.has(o.id)) continue; const dd = Math.hypot(o.cx + o.vx * k - f.cx, o.cy + o.vy * k - f.cy); if (dd < bd) { bd = dd; best = o; } }
+    if (best) { used.add(best.id); const L = q => best[q] * sm + f[q] * (1 - sm);
+      next.push({ ...f, id: best.id, vx: (f.cx - best.cx) / k, vy: (f.cy - best.cy) / k, x: L("x"), y: L("y"), w: L("w"), h: L("h"), cx: L("cx"), cy: L("cy"), age: best.age + 1, lost: 0 }); }
     else next.push({ ...f, id: st.next++, vx: 0, vy: 0, age: 0, lost: 0 }); }
-  for (const o of st.list) if (!used.has(o.id) && o.lost < b.persist) next.push({ ...o, cid: -1, lost: o.lost + 1, cx: o.cx + o.vx, cy: o.cy + o.vy, x: o.x + o.vx, y: o.y + o.vy });
+  for (const o of st.list) if (!used.has(o.id) && o.lost + k <= b.persist + 1e-6) next.push({ ...o, cid: -1, lost: o.lost + k, cx: o.cx + o.vx * k, cy: o.cy + o.vy * k, x: o.x + o.vx * k, y: o.y + o.vy * k });
   st.list = next;
   const live = new Set(st.list.map(f => f.id));
-  for (const f of st.list) { const tr = st.trails.get(f.id) || []; tr.push([f.cx, f.cy]); while (tr.length > Math.max(1, b.trail)) tr.shift(); st.trails.set(f.id, tr); }
+  for (const f of st.list) { const tr = st.trails.get(f.id) || []; tr.push([f.cx, f.cy, T]); while (tr.length > 1 && tr[0][2] <= T - Math.max(1, b.trail) + 1e-6) tr.shift(); st.trails.set(f.id, tr); }
   for (const k of [...st.trails.keys()]) if (!live.has(k)) st.trails.delete(k);
   const keepC = new Map(st.list.filter(f => f.cid > 0).map(f => [f.cid, f]));
   st.mask = new Uint8Array(n); st.lab = new Int32Array(n);

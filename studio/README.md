@@ -109,7 +109,7 @@ Tocá **◉**: las capas se aplican sobre la cámara en tiempo real. **⟲** cam
 
 ## Navegadores
 
-- **Chrome** para Android: todo. La IA usa la GPU (WebGPU) en Android 12 o más nuevo con GPU Qualcomm o ARM; si falla o tarda, pasa sola a la CPU y lo recuerda.
+- **Chrome** para Android: todo. La IA usa la GPU (WebGPU) en Android 12 o más nuevo con GPU Qualcomm o ARM (con PowerVR, como el Moto G22, desde Android 16); si falla o tarda, pasa sola a la CPU y lo recuerda.
 - **Brave:** igual que Chrome (es el mismo motor). Si los escudos bloquean algo, desactivalos para este sitio.
 - **Firefox:** funciona sin WebGPU ni WebCodecs: la IA corre en la CPU y el video se exporta grabando (más lento, sin audio).
 

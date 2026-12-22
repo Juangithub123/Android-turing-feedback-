@@ -6,6 +6,7 @@
 // anterior) hasta otro keyframe, el final o hasta que se pierde. Cortar borra el seguimiento hacia un lado.
 import * as ML from "./ml.js";
 import { seekEl } from "./media.js";
+import { openFrames } from "./frames.js";
 import { env, SEEK, gridT, gridK, gridRange } from "./motion.js";
 
 export const CUT_STEPS = [["0.0333", "30 por s"], ["0.0667", "15 por s"], ["0.1", "10 por s"], ["0.2", "5 por s"], ["0.5", "2 por s"]];
@@ -28,10 +29,11 @@ export function setCutStep(it, s) { const c = cutOf(it); if (c.step === s) retur
 // ---------- leer el cuadro (lo lento: una vez por cuadro) ----------
 const encs = new Map(); // los últimos cuadros leídos (cada uno ocupa ~4 MB)
 const ec = document.createElement("canvas"), ex = ec.getContext("2d", { willReadFrequently: true });
-export async function encodeAt(it, k) {
+// read(k): de dónde sale el cuadro (los trackeos leen en orden); sin eso se busca en el <video>
+export async function encodeAt(it, k, read = null) {
   const id = it.id + ":" + cutOf(it).step + ":" + k; if (encs.has(id)) return encs.get(id);
-  if (it.kind === "vid") await seekEl(env.video, cutT(it, k));
-  const src = it.kind === "vid" ? env.video : it.bitmap, [w, h] = ML.samSize(it.w, it.h);
+  let src = it.bitmap; if (it.kind === "vid") { if (read) src = await read(k); else { await seekEl(env.video, cutT(it, k)); src = env.video; } }
+  const [w, h] = ML.samSize(it.w, it.h);
   if (ec.width !== w || ec.height !== h) { ec.width = w; ec.height = h; } ex.drawImage(src, 0, 0, w, h);
   const e = await ML.samEncode(ex.getImageData(0, 0, w, h).data, w, h);
   encs.set(id, e); while (encs.size > 3) encs.delete(encs.keys().next().value); return e;
@@ -68,18 +70,20 @@ function shapeOf(m, f) {
 export async function trackCut(it, from, dir, onStep, stop, minIou = 0.6) {
   const c = cutOf(it), [a, b] = cutRange(it); let k = from, prev = c.fr.get(from), low = c.low.get(from);
   if (!prev) return { why: "none", k };
-  for (;;) {
+  const ks = []; for (let n = from + dir; n >= a && n <= b && !c.keys.has(n); n += dir) ks.push(n);
+  const fr = openFrames(it, ks.map(n => cutT(it, n)), { long: ML.SAM, video: env.video }), read = async n => env.frame = await fr.at(Math.abs(n - from) - 1);
+  try { for (;;) {
     if (stop()) return { why: "stop", k };
     const n = k + dir; if (n < a || n > b) return { why: "end", k };
     if (c.keys.has(n)) return { why: "key", k: n };
-    const enc = await encodeAt(it, n), g = shapeOf(prev, enc.w / prev.w); if (!g) return { why: "lost", k: n };
+    const enc = await encodeAt(it, n, read), g = shapeOf(prev, enc.w / prev.w); if (!g) return { why: "lost", k: n };
     if (stop()) return { why: "stop", k };
     const m = await ML.samDecode(enc, [g.pt], g.box, low || null, prev.w, prev.h), r = m.area / Math.max(1e-6, prev.area);
     if (m.iou < minIou || m.area < 2e-5 || r > 2.5 || r < 0.4) { onStep(n, m, true); return { why: "lost", k: n }; }
     const e = { w: m.w, h: m.h, a: m.a, iou: m.iou, area: m.area, key: false }; c.fr.set(n, e); c.rev++;
     if (!c.keys.has(k)) c.low.delete(k); c.low.set(n, m.low);
     prev = e; low = m.low; k = n; onStep(n, e, false);
-  }
+  } } finally { env.frame = null; fr.close(); }
 }
 // borra el seguimiento desde k (incluido) hacia dir; los keyframes de ese lado también
 export function cutAway(it, k, dir) {

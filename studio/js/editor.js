@@ -75,7 +75,7 @@ function edPx(){ const r=edv.getBoundingClientRect(); return 1/Math.max(0.01,Mat
 function drawEdit(it){
   const V=edView(it), st=$("stage"), dpr=Math.min(2,devicePixelRatio||1), k=Math.min(st.clientWidth*dpr/V.sw,st.clientHeight*dpr/V.sh,1280/Math.max(V.sw,V.sh)), W=2*Math.round(V.sw*k/2), H=2*Math.round(V.sh*k/2);
   if(edv.width!==W||edv.height!==H){ edv.width=W; edv.height=H; }
-  drawView(vctx,isVid(it)?env.video:it.bitmap,W,H,V); vctx.save(); (isCut()?drawEdCut:editMode==="track"?drawEdTrack:drawEdObjs)(vctx,it,V,W,H,edPx()); vctx.restore(); drawTl(it);
+  drawView(vctx,isVid(it)?env.frame||env.video:it.bitmap,W,H,V); vctx.save(); (isCut()?drawEdCut:editMode==="track"?drawEdTrack:drawEdObjs)(vctx,it,V,W,H,edPx()); vctx.restore(); drawTl(it);
 }
 function edText(x,s,X,Y,q,col,W){ x.font=`500 ${10.5*q}px "Martian Mono",ui-monospace,monospace`; x.textBaseline="middle"; x.textAlign="left"; const w=x.measureText(s).width+10*q; X=clamp(X,2*q,W-w-2*q); Y=Math.max(Y,10*q);
   x.fillStyle="rgba(7,8,10,.82)"; x.fillRect(X,Y-9*q,w,18*q); x.fillStyle=col; x.fillText(s,X+5*q,Y+q*0.5); }

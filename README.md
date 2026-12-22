@@ -67,6 +67,8 @@ studio/js/motion.js     v2: formatos, encuadre, trackeo de punto, clavado, estab
 studio/js/editor.js     v2: editor de punto y de objetos (línea de tiempo, keyframes, cortar, deshacer)
 studio/js/objects.js    v2: detectar, elegir y seguir objetos para los clones
 studio/js/bench.js      v2: medición del teléfono y recomendaciones
+studio/js/device.js     v2: topes de memoria según el equipo y por qué no hay WebGPU
+studio/js/frames.js     v2: lectura de cuadros en orden para los trackeos
 studio/js/util.js       v2: utilidades
 studio/models/midas-small-q8.onnx   profundidad rápida para la v2, 17 MB
 studio/sw.js            service worker: share target, caché para usar sin conexión, aislamiento (COOP/COEP) para todo menos v1.html
@@ -195,6 +197,16 @@ Orden: slit-scan y desplazamiento → movimiento → estelas → profundidad →
 4. **Encima:** marcador del punto seguido (`post`). `viewGuide` muestra una guía en lugar del resultado.
 
 Convención de texturas: fila 0 = arriba en todas; solo la pasada `present` invierte. El motor ata **todas** las texturas que lee un programa en cada pasada (las que faltan, a una textura vacía): si queda atada una textura vieja que es el destino, WebGL rechaza el dibujo ("feedback loop").
+
+### Base común de los efectos (3.0.0)
+
+- **Tiempos en segundos:** los parámetros que antes contaban cuadros (Eco, guía Movimiento, memoria, persistencia, estela y velocidad de Manchas, desfase de Clones) valen por **1/30 de segundo** (`STEP` en `render.js`). A 30 fps el resultado es idéntico al de 2.9.0 y a 12, 24 o 60 dura lo mismo. `_tick` da el tiempo real transcurrido; el estado de cada efecto va en pares (`_pair`, `_swap`), así redibujar el mismo cuadro no lo altera.
+- **Una corrida de IA por cuadro:** `_once(tipo, textura, fn)` comparte la inferencia entre las capas que miran la misma imagen (Personas y Clones, por ejemplo).
+- **Memoria según el equipo (`device.js`):** `budgets()` usa `navigator.deviceMemory`. Las capas con historial (`HISTORY`) se reparten un tope común. `Engine.tick` borra las texturas sueltas que no se usan hace 90 cuadros o que pasan el tope; `_prune` libera lo de las capas borradas o apagadas. Con 4 GB o menos, las fotos se abren con 4096 px de lado largo como máximo.
+- **Claves:** `sig` encadena firmas de 64 bits. Antes cada clave incluía entera a la anterior: se duplicaba por capa y con unas 23 fallaba.
+- **Trackeos (`frames.js`):** `openFrames` lee en orden con Mediabunny (hacia atrás, de a tandas) y, si el decodificador falla o no responde, busca en el `<video>` como antes.
+- **IA en CPU en un worker** (`ort.env.wasm.proxy`): la página no se congela mientras calcula. Si no anda, vuelve al hilo principal y lo recuerda (`turing-studio-mlworker-v1`); `?noproxy` lo desactiva para comparar.
+- **WebGPU y placas PowerVR** (Moto G22 y otros con Helio G3x): Chrome lo habilita recién desde Android 16; ahí la IA va por la CPU y Ajustes lo explica.
 
 ### Vista previa
 

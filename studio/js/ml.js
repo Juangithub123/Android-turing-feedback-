@@ -25,10 +25,20 @@ export const settings = { ep: "auto" }; // "auto" | "webgpu" | "wasm" (lo cambia
 // inferencia de WebGPU se cuelga (el teléfono no responde), no arrastra a la CPU, que antes quedaba esperando atrás de ella.
 export function threads() { return self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1; }
 const ortPs = {};
+// El worker se apaga solo si en este equipo falló (se recuerda), y con ?noproxy para comparar.
+const PROXY_KEY = "turing-studio-mlworker-v1";
+export const useProxy = () => { try { return localStorage.getItem(PROXY_KEY) !== "no" && !/[?&]noproxy\b/.test(location.search); } catch { return true; } };
+const isProxy = ort => !!(ort && ort.env.wasm.proxy);
+const noProxy = () => { try { localStorage.setItem(PROXY_KEY, "no"); } catch { } };
+function dropProxy(e) { console.warn("La IA en un worker falló, sigo en el hilo principal:", e);
+  // las sesiones viejas viven en el worker que falló: se rearman todas
+  ortPs.cpu = null; proxyOff = true; for (const m of Object.values(models)) if (m.ep === "wasm" && m.sess) { m.sess = null; m.state = "idle"; } }
+let proxyOff = false;
 export function getOrt(kind = "gpu") {
-  if (!ortPs[kind]) ortPs[kind] = import(ORT_BASE + (kind === "cpu" ? "ort.wasm.min.mjs" : "ort.webgpu.min.mjs")).then(m => {
+  if (!ortPs[kind]) ortPs[kind] = import(ORT_BASE + (kind === "cpu" ? (proxyOff ? "ort.wasm.bundle.min.mjs" : "ort.wasm.min.mjs") : "ort.webgpu.min.mjs")).then(m => {
     const ort = m.InferenceSession ? m : m.default;
     ort.env.wasm.wasmPaths = ORT_BASE; ort.env.wasm.numThreads = threads(); ort.env.logLevel = "error";
+    if (kind === "cpu" && !proxyOff && useProxy()) ort.env.wasm.proxy = true; // la inferencia corre en un worker: la página no se congela mientras calcula
     return ort;
   }).catch(e => { ortPs[kind] = null; throw new Error("no se pudo cargar ONNX Runtime (¿sin conexión?): " + e.message); });
   return ortPs[kind];
@@ -68,19 +78,19 @@ class Model {
         const buf = await fetchCached(this.def.url, "turing-vision-models", f => this.status("downloading", { progress: f }));
         ep = await this.chooseEp(); this.status("preparing", { ep, secs: 0 }); const t1 = performance.now();
         tick = setInterval(() => this.status("preparing", { ep, note, secs: Math.round((performance.now() - t1) / 1000) }), 1000);
-        const make = e => e === "webgpu" ? getOrt("gpu").then(ort => this.create(ort, buf, e)) : getOrt("cpu").then(ort => this.create(ort, buf, e));
+        const up = async (e, ort) => { this.ort = ort; note = "creando la sesión"; this.sess = await withTimeout(this.create(ort, buf, e), 60000, "crear la sesión tardó demasiado"); this.ep = e;
+          note = "primera inferencia"; await withTimeout(this.warmup(ort), e === "webgpu" ? 30000 : 120000, "la primera inferencia tardó demasiado"); };
+        // en CPU se prueba primero con un worker aparte; si este navegador no lo banca, en el hilo principal como antes
+        const cpuUp = async () => { const ort = await getOrt("cpu"); try { await up("wasm", ort); } catch (e) { if (!isProxy(ort)) throw e; this.sess = null; dropProxy(e); await up("wasm", await getOrt("cpu")); noProxy(); } }; // se recuerda solo si sin worker anduvo (si era la conexión, no)
         try {
-          this.ort = await getOrt(ep === "webgpu" ? "gpu" : "cpu"); note = "creando la sesión";
-          this.sess = await withTimeout(make(ep), 60000, "crear la sesión tardó demasiado"); this.ep = ep; note = "primera inferencia";
-          await withTimeout(this.warmup(this.ort), ep === "webgpu" ? 30000 : 120000, "la primera inferencia tardó demasiado");
+          if (ep === "webgpu") await up(ep, await getOrt("gpu")); else await cpuUp();
         } catch (e) {
           if (ep !== "webgpu") throw e;
           console.warn("WebGPU falló para " + this.key + ", sigo en CPU:", e);
           try { this.sess && this.sess.release && this.sess.release(); } catch { }
           this.sess = null; ep = "wasm"; note = "WebGPU falló (" + e.message + "): uso la CPU";
           const pr = profile(); saveProfile({ ep: { ...(pr.ep || {}), [this.key]: "wasm" } });
-          this.ort = await getOrt("cpu"); this.sess = await withTimeout(make("wasm"), 60000, "crear la sesión en CPU tardó demasiado"); this.ep = "wasm";
-          await withTimeout(this.warmup(this.ort), 120000, "la primera inferencia en CPU tardó demasiado");
+          await cpuUp(); note = "WebGPU falló (" + e.message + "): uso la CPU";
         }
         this.status("ready");
         return this;
@@ -101,11 +111,11 @@ class Model {
   run(feeds) {
     const r = this.runQ.then(async () => {
       if (!this.sess) throw new Error("el modelo se está rearmando");
-      const t0 = performance.now(), gpu = this.ep === "webgpu", sess = this.sess;
+      const t0 = performance.now(), gpu = this.ep === "webgpu", sess = this.sess, prox = !gpu && isProxy(this.ort);
       try {
-        const out = gpu ? await withTimeout(sess.run(feeds), Math.min(60000, Math.max(15000, this.ms * 10)), "una inferencia en WebGPU no terminó") : await sess.run(feeds);
+        const out = gpu ? await withTimeout(sess.run(feeds), Math.min(60000, Math.max(15000, this.ms * 10)), "una inferencia en WebGPU no terminó") : prox ? await withTimeout(sess.run(feeds), Math.max(90000, this.ms * 20), "la IA en segundo plano no respondió") : await sess.run(feeds);
         const dt = performance.now() - t0; this.ms = this.ms ? this.ms * 0.7 + dt * 0.3 : dt; return out;
-      } catch (e) { if (gpu && this.sess === sess) this.toCpu(e); throw e; }
+      } catch (e) { if (gpu && this.sess === sess) this.toCpu(e); else if (prox && this.sess === sess) { dropProxy(e); this.load().then(noProxy).catch(() => { }); } throw e; }
     });
     this.runQ = r.catch(() => { }); return r;
   }
@@ -146,13 +156,17 @@ export async function depthRaw(key, rgba, w, h) {
 
 // ---------- segmentación ----------
 // rgba: S×S con la imagen en letterbox (gris 114 alrededor). Devuelve detecciones (en píxeles de S) y la máscara combinada
-export async function segment(rgba, S, { conf = 0.35, target = "person", maxDet = 12 } = {}) {
+// la corrida del modelo, sin interpretar: Personas y objetos y Clones comparten una sola por cuadro (ver Renderer._segRaw)
+export async function segRaw(rgba, S) {
   calls.seg++;
-  const m = model("seg"); await m.load(); const ort = m.ort;
-  const A = S * S, inp = new Float32Array(3 * A);
+  const m = model("seg"); await m.load(); const ort = m.ort, A = S * S, inp = new Float32Array(3 * A);
   for (let i = 0, j = 0; i < A; i++, j += 4) { inp[i] = rgba[j] / 255; inp[i + A] = rgba[j + 1] / 255; inp[i + 2 * A] = rgba[j + 2] / 255; }
   const res = await m.run({ [m.sess.inputNames[0]]: new ort.Tensor("float32", inp, [1, 3, S, S]) });
-  let det = null, proto = null; for (const k of m.sess.outputNames) { const t = res[k]; if (t.dims.length === 3) det = t; else proto = t; }
+  let det = null, proto = null; for (const k in res) { const t = res[k]; if (t.dims.length === 3) det = t; else proto = t; }
+  return { det, proto };
+}
+export async function segment(rgba, S, { conf = 0.35, target = "person", maxDet = 12, raw = null } = {}) {
+  const { det, proto } = raw || await segRaw(rgba, S);
   const C = det.dims[1], N = det.dims[2], NM = proto.dims[1], nc = C - 4 - NM, D = det.data, cand = [];
   for (let i = 0; i < N; i++) { let best = -1, bs = conf; for (let c = 0; c < nc; c++) { const s = D[(4 + c) * N + i]; if (s > bs) { bs = s; best = c; } }
     if (best < 0 || (target === "person" && best !== 0)) continue;
@@ -181,12 +195,8 @@ export function letterbox(rgba, nw, nh, S) {
 // ---------- detección con máscara por objeto (editor de objetos y clones) ----------
 // Como segment(), pero devuelve cada detección con sus coeficientes para armar su propia máscara (detMask).
 // Cajas en píxeles del letterbox S×S. dets.l = [x1,y1,x2,y2].
-export async function segDetect(rgba, S, { conf = 0.35, maxDet = 24 } = {}) {
-  const m = model("seg"); await m.load(); const ort = m.ort;
-  const A = S * S, inp = new Float32Array(3 * A);
-  for (let i = 0, j = 0; i < A; i++, j += 4) { inp[i] = rgba[j] / 255; inp[i + A] = rgba[j + 1] / 255; inp[i + 2 * A] = rgba[j + 2] / 255; }
-  const res = await m.run({ [m.sess.inputNames[0]]: new ort.Tensor("float32", inp, [1, 3, S, S]) });
-  let det = null, proto = null; for (const k of m.sess.outputNames) { const t = res[k]; if (t.dims.length === 3) det = t; else proto = t; }
+export async function segDetect(rgba, S, { conf = 0.35, maxDet = 24, raw = null } = {}) {
+  const { det, proto } = raw || await segRaw(rgba, S);
   const C = det.dims[1], N = det.dims[2], NM = proto.dims[1], nc = C - 4 - NM, D = det.data, cand = [];
   for (let i = 0; i < N; i++) { let best = -1, bs = conf; for (let c = 0; c < nc; c++) { const s = D[(4 + c) * N + i]; if (s > bs) { bs = s; best = c; } }
     if (best < 0) continue; const cx = D[i], cy = D[N + i], bw = D[2 * N + i], bh = D[3 * N + i]; cand.push({ cls: best, score: bs, i, l: [cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2] }); }
@@ -227,10 +237,10 @@ function samFeeds(ort, emb, pts, box, prev, ow, oh, dims = [1, 256, 64, 64]) {
   for (const p of pts) { c.push(p.x, p.y); l.push(p.l); }
   if (box) { c.push(box[0], box[1], box[2], box[3]); l.push(2, 3); } else { c.push(0, 0); l.push(-1); }
   return {
-    image_embeddings: new ort.Tensor("float32", emb, dims),
+    image_embeddings: new ort.Tensor("float32", emb.slice(), dims), // copias: el worker se queda con el buffer que recibe
     point_coords: new ort.Tensor("float32", new Float32Array(c), [1, l.length, 2]),
     point_labels: new ort.Tensor("float32", new Float32Array(l), [1, l.length]),
-    mask_input: new ort.Tensor("float32", prev || new Float32Array(SAM_LOW * SAM_LOW), [1, 1, SAM_LOW, SAM_LOW]),
+    mask_input: new ort.Tensor("float32", prev ? prev.slice() : new Float32Array(SAM_LOW * SAM_LOW), [1, 1, SAM_LOW, SAM_LOW]),
     has_mask_input: new ort.Tensor("float32", new Float32Array([prev ? 1 : 0]), [1]),
     orig_im_size: new ort.Tensor("float32", new Float32Array([oh, ow]), [2]),
   };

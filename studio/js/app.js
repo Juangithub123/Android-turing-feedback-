@@ -13,11 +13,12 @@ import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./obje
 import { cutMaskAt } from "./cutout.js";
 import { sortPref } from "./gpusort.js";
 import * as Z from "./zoom.js";
+import { maxPhoto, whyNoWebGPU } from "./device.js";
 import "./touchui.js";
 import { fmtDate, fmtGps } from "./cpu.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "2.9.0";
+export const VERSION = "3.0.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -84,7 +85,8 @@ async function openItem(it) { // decodifica la foto o prepara el video
   if (it.kind === "img") {
     if (!it.bitmap) {
       try { let b = await decodeImage(it.file);
-        if (Math.max(b.width, b.height) > E.maxTex) { const k = E.maxTex / Math.max(b.width, b.height); const r = await createImageBitmap(b, { resizeWidth: Math.floor(b.width * k), resizeHeight: Math.floor(b.height * k), resizeQuality: "high" }); b.close(); b = r; }
+        const top = Math.min(E.maxTex, maxPhoto()); // con poca memoria las fotos muy grandes (50 MP) se achican al abrir
+        if (Math.max(b.width, b.height) > top) { const k = top / Math.max(b.width, b.height); const r = await createImageBitmap(b, { resizeWidth: Math.floor(b.width * k), resizeHeight: Math.floor(b.height * k), resizeQuality: "high" }); b.close(); b = r; }
         it.bitmap = b; }
       catch { throw new Error(/heic|heif/i.test(it.file.type + it.name) ? "Este navegador no abre fotos HEIC: configurá la cámara en JPEG o convertila." : "No se pudo abrir esa imagen."); }
     }
@@ -473,7 +475,7 @@ function closeEditor() { selIdBefore = selId; selId = null; catalogOpen = false;
 // ---------- editor de una capa ----------
 const ANIM_SHAPES = [["sin", "Seno"], ["tri", "Triángulo"], ["saw", "Rampa"], ["sq", "Cuadrada"], ["noise", "Ruido"], ["step", "Saltos"]];
 const FMT = { ev: v => (v > 0 ? "+" : "") + v.toFixed(2) + " EV", pm: v => (v > 0 ? "+" : "") + Math.round(v * 100), pm3: v => (v > 0 ? "+" : "") + (v * 100).toFixed(1) + "%", deg: v => Math.round(v) + "°",
-  px: v => v.toFixed(1) + " px", x: v => v.toFixed(2) + "×", int: v => String(Math.round(v)), fr: v => Math.round(v) + " cuadros", frN: v => v <= 1 ? "todos" : Math.round(v) + " cuadros",
+  px: v => v.toFixed(1) + " px", x: v => v.toFixed(2) + "×", int: v => String(Math.round(v)), fr: v => Math.round(v) + " cuadros", f30: v => v < 0.5 ? "no" : (v / 30).toFixed(2) + " s", frN: v => v <= 1 ? "todos" : Math.round(v) + " cuadros",
   pct: v => Math.round(v * 100) + "%", sec: v => v.toFixed(2).replace(/0$/, "") + " s", bands: v => v <= 1 ? "continuo" : Math.round(v) + "", pct2: v => (v * 100).toFixed(2) + "%", hz: v => v.toFixed(2) + " Hz" };
 const fmtVal = (d, v) => d.f && FMT[d.f] ? FMT[d.f](+v) : d.isf && (d.min < 0 || d.max > 1) ? (+v).toFixed(Math.abs(d.max - d.min) >= 20 ? 0 : Math.abs(d.max - d.min) >= 2 ? 1 : 3) : Math.round(v * 100) + "%";
 function paintRange(el) { el.style.setProperty("--p", ((el.value - el.min) / (el.max - el.min) * 100) + "%"); }
@@ -822,7 +824,7 @@ async function runExport(list, kind = "final", photoAsVideo = false) {
           " " + r.frames + " cuadros en " + fmtTime(r.secs * 1000) + "."; }
     }
   } catch (e) { if (!cancelReq) { console.error(e); toast("No se pudo exportar: " + (e.message || e), 7000); } }
-  $("prog").hidden = true; busy = false;
+  $("prog").hidden = true; busy = false; E.trim(); // las texturas del tamaño de exportación ya no hacen falta
   if (cur >= 0) await openItem(items[cur]).catch(() => { }); dirty = true;
   if (cancelReq || !files.length) { if (cancelReq) toast("Cancelado."); return; }
   showResult(files, kind !== "final", note);
@@ -859,11 +861,13 @@ function choose(title, text, opts) {
 }
 
 // ---------- ajustes y medición ----------
+let gpuNote = "";
 async function deviceInfo() {
-  const gpu = await ML.gpuAvailable(), rows = [
-    ["WebGPU (IA en GPU)", gpu ? "sí" : "no"], ["WebCodecs (exportar rápido)", hasWebCodecs() ? "sí" : "no (se graba en tiempo real)"],
+  const gpu = await ML.gpuAvailable(); gpuNote = gpu ? "" : whyNoWebGPU(E.renderer); if (gpuNote) $("epNote").textContent = gpuNote;
+  const rows = [
+    ["IA en la placa (WebGPU)", gpu ? "sí" : "no: va por la CPU"], ["WebCodecs (exportar rápido)", hasWebCodecs() ? "sí" : "no (se graba en tiempo real)"],
     ["Núcleos para la IA en CPU", ML.threads() + (self.crossOriginIsolated ? "" : " (falta aislamiento: recargá la página)")],
-    ["GPU", E.renderer || "—"], ["Textura máxima", E.maxTex + " px"], ["Memoria", navigator.deviceMemory ? "~" + navigator.deviceMemory + " GB" : "—"], ["Codificador de video", encHw() === "prefer-software" ? "software (el de hardware se colgó)" : "automático"]];
+    ["Placa de video (efectos)", E.renderer || "—"], ["Textura máxima", E.maxTex + " px"], ["Memoria", navigator.deviceMemory ? "~" + navigator.deviceMemory + " GB" : "—"], ["Codificador de video", encHw() === "prefer-software" ? "software (el de hardware se colgó)" : "automático"]];
   $("devInfo").innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${String(v).replace(/</g, "&lt;")}</span>`).join("");
 }
 let benchRes = null;
@@ -902,7 +906,7 @@ function syncUI() {
   chipRow($("zresChips"), [["ask", "Fija (botón Afinar)"], ["auto", "Automática"]], () => G.zres, v => { G.zres = v; Z.setAuto(v === "auto"); });
   $("zresNote").innerHTML = G.zres === "auto" ? "Al ampliar, la vista se vuelve a dibujar sola con más píxeles (puede trabar el teléfono con efectos pesados)." : "Al hacer zoom la vista no cambia de resolución, así que se mueve fluida (se ve más pixelada). Cuando quieras nitidez tocá <em>Afinar</em>: dibuja una vez con la resolución del zoom actual. <em>Fit</em> vuelve a la resolución normal.";
   chipRow($("epChips"), [["auto", "Auto"], ["webgpu", "GPU (WebGPU)"], ["wasm", "CPU"]], () => G.ep, v => { G.ep = ML.settings.ep = v; ML.resetModels(); R.reset(); });
-  $("epNote").textContent = "Auto usa la GPU si el navegador tiene WebGPU y vuelve a la CPU si falla. Perfil guardado: " + JSON.stringify(ML.profile().ep || {});
+  $("epNote").textContent = gpuNote || "Auto usa la GPU si el navegador tiene WebGPU y vuelve a la CPU si falla. Perfil guardado: " + JSON.stringify(ML.profile().ep || {});
   $("photoAnimRow").hidden = !anim; syncPdur();
   if (it) { syncZoom(); const [W, H] = outSize(it, G.fmt, G.size); $("sizeNote").textContent = "Salida: " + W + "×" + H + " px" + (it.kind !== "img" ? " · video hasta 1080p" : "") + ". Metadatos: " + (it.meta && it.meta.date ? fmtDate(it.meta.date) : "sin fecha") + (it.meta && it.meta.gps ? " · " + fmtGps(it.meta.gps) : " · sin GPS") + "."; }
   if (isVid) {

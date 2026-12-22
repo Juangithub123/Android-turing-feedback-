@@ -3,8 +3,8 @@
 // cuadro desde donde se tocó, con cortes from/to. El enlace es solo cálculo: corregir no vuelve a correr el modelo.
 import { clamp } from "./util.js";
 import * as ML from "./ml.js";
-import { seekEl } from "./media.js";
-import { env, SEEK, motionOf, viewAt, toSrc, drawView, gridT, gridK, gridRange, hasTrack, pathSmooth, gapMode } from "./motion.js";
+import { openFrames } from "./frames.js";
+import { env, SEEK, motionOf, viewAt, toSrc, drawView, cropRect, gridT, gridK, gridRange, hasTrack, pathSmooth, gapMode } from "./motion.js";
 
 // params(): { target, conf, res } de la capa Clones; editing(): si el editor de objetos está abierto
 export const oenv = { params: () => ({ target: "person", conf: 0.35, res: 480 }), editing: () => false };
@@ -24,9 +24,9 @@ function srcBox(v, W, H, d) { const p = [[d.x1, d.y1], [d.x2, d.y1], [d.x1, d.y2
 export function realDets(it, R, v, W, H) { R.dets = R.dets.filter(d => { const b = d.b = srcBox(v, W, H, d), x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2; return x >= 0 && y >= 0 && x <= it.w && y <= it.h; }); }
 
 // detecta en un cuadro W×H ya armado como letterbox S×S (lb: {data, dx, dy}); las cajas quedan en píxeles del cuadro
-export async function segFrame(lb, W, H, S, conf) {
+export async function segFrame(lb, W, H, S, conf, raw = null) {
   const r = Math.min(S / W, S / H), nw = Math.round(W * r), nh = Math.round(H * r);
-  const R = await ML.segDetect(lb.data, S, { conf });
+  const R = await ML.segDetect(lb.data, S, { conf, raw });
   for (const d of R.dets) { d.x1 = clamp((d.l[0] - lb.dx) / r, 0, W); d.y1 = clamp((d.l[1] - lb.dy) / r, 0, H); d.x2 = clamp((d.l[2] - lb.dx) / r, 0, W); d.y2 = clamp((d.l[3] - lb.dy) / r, 0, H); }
   Object.assign(R, { r, dx: lb.dx, dy: lb.dy, nw, nh, px: lb.data, W, H }); return R;
 }
@@ -80,9 +80,9 @@ export function chooseDets(it, dets, t) {
 }
 // detecta sobre el cuadro actual del video con el encuadre de salida
 const dc = document.createElement("canvas"), dcx = dc.getContext("2d");
-export async function detectHere(it, t) {
+export async function detectHere(it, t, src = env.video) {
   const v = viewAt(it, t, env.fmt, env.fps), k = 640 / Math.max(v.sw, v.sh), W = Math.round(v.sw * k), H = Math.round(v.sh * k); if (dc.width !== W || dc.height !== H) { dc.width = W; dc.height = H; }
-  drawView(dcx, env.video, W, H, v);
+  drawView(dcx, src, W, H, v);
   const c = oenv.params(), S = +c.res || 480, R = await segFrame(letterboxCanvas(dc, W, H, S), W, H, S, c.conf);
   realDets(it, R, v, W, H); for (const d of R.dets) { d.mask = ML.detMask(R, d); d.sig = ML.maskSig(R, d, R.px); }
   return R;
@@ -91,9 +91,10 @@ export const slim = R => R.dets.map(d => ({ x1: d.x1, y1: d.y1, x2: d.x2, y2: d.
 export function scanLeft(it) { const o = objsOf(it), [a, b] = gridRange(it, o.step, o.n); let c = 0; for (let k = a; k <= b; k++) if (!o.fr.has(k)) c++; return c; }
 export async function scanObjs(it, onFrame, stopped) {
   const o = objsOf(it), [a, b] = gridRange(it, o.step, o.n), todo = []; for (let k = a; k <= b; k++) if (!o.fr.has(k)) todo.push(k);
-  for (let i = 0; i < todo.length; i++) { if (stopped()) return false;
-    const k = todo[i], t = gridT(it, k, o.step); await seekEl(env.video, t); const R = await detectHere(it, t); o.fr.set(k, slim(R)); o.rev++; onFrame(k, (i + 1) / todo.length, i + 1, todo.length); }
-  return true;
+  const c = cropRect(it, env.fmt), fr = openFrames(it, todo.map(k => gridT(it, k, o.step)), { long: Math.max(it.w, it.h) * Math.min(1, 960 / Math.max(c.sw, c.sh)), video: env.video });
+  try { for (let i = 0; i < todo.length; i++) { if (stopped()) return false;
+    const k = todo[i], t = gridT(it, k, o.step), src = env.frame = await fr.at(i), R = await detectHere(it, t, src); o.fr.set(k, slim(R)); o.rev++; onFrame(k, (i + 1) / todo.length, i + 1, todo.length); }
+  return true; } finally { env.frame = null; fr.close(); }
 }
 
 // recorta los elegidos del cuadro (src: lienzo W×H) y los devuelve como un ImageBitmap con su posición

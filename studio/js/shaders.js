@@ -300,17 +300,18 @@ vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); float asp=uRes.x/uRes.y; vec2 L=vec2(
     vec3 gcol=mix(vec3(0.6,0.75,1.0),spec(fract(fi*0.37+0.2)),u_chroma); f+=gcol*ring*0.35; }
   float hd=abs(length((uv-vec2(0.5))*vec2(asp,1.0))-u_haloR*0.6); f+=spec(clamp(hd*12.0,0.0,1.0))*smoothstep(0.03,0.0,hd)*u_halo*0.25*u_chroma+vec3(0.8)*smoothstep(0.02,0.0,hd)*u_halo*0.1;
   return vec4(screen(c,f*u_amt),1.0); }`,
-echo: `uniform sampler2D uA; uniform float uHasA,u_decay,u_mode,u_zoom,u_rot,u_dx,u_dy,u_hue;
+echo: `uniform sampler2D uA; uniform float uHasA,uStep,u_decay,u_mode,u_zoom,u_rot,u_dx,u_dy,u_hue; // uStep: cuántos treintavos de segundo pasaron
 vec4 fx(vec2 uv, vec2 fc){ vec3 c=tex(uv); if(uHasA<0.5) return vec4(c,1.0);
-  vec2 q=uv-0.5; q.x*=uRes.x/uRes.y; float a=radians(-u_rot); q=mat2(cos(a),-sin(a),sin(a),cos(a))*q/(1.0+u_zoom); q.x/=uRes.x/uRes.y;
-  vec2 pu=q+0.5-vec2(u_dx,u_dy); vec3 pr=(pu.x<0.0||pu.y<0.0||pu.x>1.0||pu.y>1.0)?vec3(0.0):texture(uA,pu).rgb;
-  if(u_hue!=0.0){ vec3 h=rgb2hsv(pr); h.x=fract(h.x+u_hue/360.0); pr=hsv2rgb(h); }
+  vec2 q=uv-0.5; q.x*=uRes.x/uRes.y; float a=radians(-u_rot*uStep), dk=pow(u_decay,uStep); q=mat2(cos(a),-sin(a),sin(a),cos(a))*q/pow(1.0+u_zoom,uStep); q.x/=uRes.x/uRes.y;
+  vec2 pu=q+0.5-vec2(u_dx,u_dy)*uStep; vec3 pr=(pu.x<0.0||pu.y<0.0||pu.x>1.0||pu.y>1.0)?vec3(0.0):texture(uA,pu).rgb;
+  if(u_hue!=0.0){ vec3 h=rgb2hsv(pr); h.x=fract(h.x+u_hue*uStep/360.0); pr=hsv2rgb(h); }
   int m=int(u_mode+0.5); vec3 r;
-  if(m==0) r=mix(c,pr,u_decay); else if(m==1) r=max(c,pr*u_decay); else if(m==2) r=min(c,pr+(1.0-u_decay)); else r=abs(c-pr*u_decay);
+  if(m==0) r=mix(c,pr,dk); else if(m==1) r=max(c,pr*dk); else if(m==2) r=min(c,pr+(1.0-dk)); else r=abs(c-pr*dk);
+  if(uStep<0.95) r+=(h12(fc+uFrame*7.0)-0.5)/255.0; // a más de 30 fps el paso es tan chico que en 8 bits se trabaría: redondeo con ruido
   return vec4(r,1.0); }`,
-g_motion: `uniform sampler2D uA, uB; uniform float uHasA,u_gain,u_memory;
+g_motion: `uniform sampler2D uA, uB; uniform float uHasA,uStep,u_gain,u_memory;
 vec4 fx(vec2 uv, vec2 fc){ float cur=luma(tex(uv)); float prev=uHasA>0.5?luma(texture(uA,uv).rgb):cur; float acc=uHasA>0.5?texture(uB,uv).r:0.0;
-  float d=clamp(abs(cur-prev)*u_gain,0.0,1.0); return vec4(vec3(max(d,acc*u_memory)),1.0); }`,
+  float d=clamp(abs(cur-prev)*u_gain,0.0,1.0); return vec4(vec3(max(d,acc*pow(u_memory,uStep))),1.0); }`,
 // mapas de la IA (profundidad, segmentación): remapeo de rango y curva
 g_map: `uniform sampler2D uA; uniform vec4 uXf; uniform float u_lo,u_hi,u_gamma,u_inv,uMode,u_soft,u_grow;
 vec4 fx(vec2 uv, vec2 fc){ vec2 m=uv*uXf.xy+uXf.zw; float v=texture(uA,m).r;
