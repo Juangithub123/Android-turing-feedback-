@@ -30,6 +30,15 @@ Cada capa tiene, además de sus controles:
 - **Transformar:** escala, giro, mosaico y caleidoscopio; con *Cuadro anterior* hace túneles.
 - Looks de ejemplo: *Tramado por distancia* y *Túnel*.
 
+### Novedades de 3.2
+
+- **Dirección del movimiento.** Los mapas de IA se calculan cada tantos cuadros y en el medio se mueven con la imagen. *Dirección del movimiento* y *Luz según la forma* son guías nuevas.
+- **Personas y objetos** le da un número a cada uno: se puede elegir el 1.º, el 2.º, etc., y usar su posición, tamaño o velocidad como señal.
+- **Manchas** puede seguir los objetos de la IA, y verse como máscara para usarla de guía.
+- **Efectos nuevos:** Partículas, Datamosh, Desenfoque de movimiento, Riso por tintas, Sorting por contornos, Curvas y LUT (.cube 3D).
+- **Tramado:** ruido azul, punto redondo, trazos cruzados, Floyd–Steinberg, Atkinson, letras y paletas propias.
+- **Slit-scan y Desplazar en el tiempo** tienen forma y curva; **Estelas** cambia de color con la edad; **Glitch** puede limitarse a una guía.
+
 ### Proyectos
 
 La pestaña **Proyecto** guarda solo mientras trabajás. **Guardar en un archivo** arma un `.turing` para seguir en otro equipo.

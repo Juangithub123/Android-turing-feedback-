@@ -93,6 +93,20 @@ export function seekEl(v, t) {
 
 // ---------- lectura de cuadros en instantes dados ----------
 // times: lista creciente de segundos. Devuelve un generador async de {img, t} (img: canvas o <video>), al tamaño w×h.
+// Lectura directa a la GPU: el cuadro decodificado sube sin pasar por un lienzo 2D (que en placas flojas puede tardar más que
+// decodificar). put(frame, giro) lo copia ya achicado y girado. Si algo falla, el que llama sigue con readFrames desde ese cuadro.
+const VREAD_KEY = "turing-studio-vread-v1";
+export const vread = () => { try { return localStorage.getItem(VREAD_KEY) || ""; } catch { return ""; } }; // vacío: todavía no se midió en este equipo
+export const setVread = v => { try { localStorage.setItem(VREAD_KEY, v); } catch { } };
+export async function* readToGpu(item, times, put) {
+  const MB = await getMB(), sink = new MB.VideoSampleSink(item.info.vt); let n = 0;
+  for await (const s of sink.samplesAtTimestamps(times)) { if (!s) { if (!n) throw new Error("sin cuadro inicial"); } else { const fr = s.toVideoFrame(); try { put(fr, s.rotation || 0); } finally { fr.close(); s.close(); } } n++; yield n - 1; }
+}
+// Cuál de las dos lecturas conviene depende de la placa: se miden una vez, con unos cuadros del video que se va a exportar.
+export async function pickReader(item, times, w, h, put, upload, finish) {
+  const ts = times.slice(0, 9), run = async (gen, use) => { let k = 0, t = 0; for await (const f of gen) { if (use) use(f); if (k === 0) { finish(); t = performance.now(); } k++; } finish(); return k > 4 ? (performance.now() - t) / (k - 1) : Infinity; };
+  try { const c = await run(readFrames(item, ts, w, h, null), f => upload(f.img)), g = await Promise.race([run(readToGpu(item, ts, put)), new Promise(r => setTimeout(() => r(Infinity), 15000))]); setVread(g < c * 0.9 ? "gpu" : "canvas"); } catch (e) { console.warn("Lectura directa no disponible:", e.message || e); setVread("canvas"); }
+}
 export async function* readFrames(item, times, w, h, videoEl) {
   const info = item.info;
   if (info && info.mb && info.vt) {

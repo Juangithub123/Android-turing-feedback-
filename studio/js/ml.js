@@ -161,7 +161,7 @@ export async function segRaw(rgba, S) {
   calls.seg++;
   const m = model("seg"); await m.load(); const ort = m.ort, A = S * S, inp = new Float32Array(3 * A);
   for (let i = 0, j = 0; i < A; i++, j += 4) { inp[i] = rgba[j] / 255; inp[i + A] = rgba[j + 1] / 255; inp[i + 2 * A] = rgba[j + 2] / 255; }
-  const res = await m.run({ [m.sess.inputNames[0]]: new ort.Tensor("float32", inp, [1, 3, S, S]) });
+  const res = await m.run({ [m.sess.inputNames[0]]: new ort.Tensor("float32", inp, [1, 3, S, S]) }); m.lastS = S;
   let det = null, proto = null; for (const k in res) { const t = res[k]; if (t.dims.length === 3) det = t; else proto = t; }
   return { det, proto };
 }
@@ -195,6 +195,9 @@ export function letterbox(rgba, nw, nh, S) {
 // ---------- detección con máscara por objeto (editor de objetos y clones) ----------
 // Como segment(), pero devuelve cada detección con sus coeficientes para armar su propia máscara (detMask).
 // Cajas en píxeles del letterbox S×S. dets.l = [x1,y1,x2,y2].
+// ¿la IA va lenta en este equipo? (CPU de gama baja): se usa menos resolución por defecto
+let slowAI = null; export const isSlow = () => { const m = model("seg"); if (slowAI === null && m.ep && m.lastS) slowAI = m.ep === "wasm" && m.ms * (320 / m.lastS) ** 2 > 350; return slowAI ?? (navigator.deviceMemory <= 4 && !gpuKnown); };
+let gpuKnown = false; gpuAvailable().then(v => gpuKnown = v);
 export async function segDetect(rgba, S, { conf = 0.35, maxDet = 24, raw = null } = {}) {
   const { det, proto } = raw || await segRaw(rgba, S);
   const C = det.dims[1], N = det.dims[2], NM = proto.dims[1], nc = C - 4 - NM, D = det.data, cand = [];

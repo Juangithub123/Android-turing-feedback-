@@ -6,7 +6,7 @@ import { ISF_EXAMPLES } from "./isfx.js";
 import { Engine } from "./engine.js";
 import { Renderer, isAnimated } from "./render.js";
 import * as ML from "./ml.js";
-import { readMeta, probeVideo, readFrames, VideoWriter, hasWebCodecs, seekEl, getMB, encHw } from "./media.js";
+import { readMeta, probeVideo, readFrames, readToGpu, pickReader, vread, setVread, VideoWriter, hasWebCodecs, seekEl, getMB, encHw } from "./media.js";
 import { env as menv, FORMATS, cropRect, outSize, viewAt, toSrc, motionOf, analyze, analysisNeeded, analysisReady, drawMarker, trackA, trackAt, pathSmooth, toOut, hasTrack, trackCover, trackGrid, lockInfo } from "./motion.js";
 import * as ED from "./editor.js";
 import { oenv, realDets, chooseDets, pickMode, scanLeft, scanObjs } from "./objects.js";
@@ -17,11 +17,12 @@ import { maxPhoto, whyNoWebGPU } from "./device.js";
 import "./touchui.js";
 import { fmtDate, fmtGps } from "./cpu.js";
 import * as P from "./projects.js";
+import { parseCube } from "./inks.js";
 import { VALUES, BLOB_VALUES, mapKeys, setKey, dropKey, keyAt, KEY_TOL } from "./signals.js";
 import { fixGroups, moveRow, blockLen, groupWith } from "./groups.js";
 import { runBench, benchText, recommend } from "./bench.js";
 
-export const VERSION = "3.1.0";
+export const VERSION = "3.2.0";
 const STATE_KEY = "turing-studio-state-v2", LOOKS_KEY = "turing-studio-looks-v2";
 
 // ---------- motor ----------
@@ -31,7 +32,7 @@ E.canvas.className = "view"; $("stage").prepend(E.canvas);
 const R = new Renderer(E), RT = new Renderer(E); // vista previa y miniaturas de looks
 R.onAsync = () => { dirty = true; };
 E.on("lost", () => toast("El teléfono se quedó sin memoria gráfica; recuperando…", 4000));
-E.on("restored", () => { srcTex = null; srcKey = null; dirty = true; looksDirty = true; });
+E.on("restored", () => { gpuJob = null; srcTex = null; srcKey = null; dirty = true; looksDirty = true; });
 
 // ---------- estado ----------
 const saved = store.get(STATE_KEY, null);
@@ -169,10 +170,12 @@ function sigInfo(it, v, srcT, t, W, H) {
     point: () => { if (!a) return null; const q = trackAt(a, srcT, pathSmooth(motionOf(it))); if (!q) return null; const o = toOut(v, W, H, q); return { x: clamp(o.x / W, 0, 1), y: clamp(o.y / H, 0, 1) }; } };
 }
 const keyTime = () => { const it = item(); return !it || it.kind === "cam" ? 0 : it.kind === "vid" ? video.currentTime : (photoPlay && hasAnim() ? (now() - photoT0) / 1000 : photoStop) % G.pdur; };
-let photoStop = 0;
+let photoStop = 0, gpuJob = null, gpuMs = 0;
 async function loop() {
   requestAnimationFrame(loop);
   const it = item(); if (!it || busy || rendering || E.lost) return;
+  // si la placa todavía no terminó el cuadro anterior no se le manda otro: en teléfonos lentos se acumulaban y todo respondía tarde
+  if (gpuJob) { const s = E.gl.clientWaitSync(gpuJob.f, 0, 0); if (s === E.gl.TIMEOUT_EXPIRED && now() - gpuJob.t < 3000) return; gpuMs = gpuMs ? gpuMs * 0.7 + (now() - gpuJob.t) * 0.3 : now() - gpuJob.t; E.gl.deleteSync(gpuJob.f); gpuJob = null; }
   if (ED.editMode) { if (it.kind === "vid" || ED.editMode === "cut") ED.editLoop(it); return; } // el editor dibuja en su propio lienzo
   let need = dirty;
   if (it.kind === "vid") {
@@ -192,7 +195,7 @@ async function loop() {
     const tex = await R.render({ srcTex, srcW: srcTex.w, srcH: srcTex.h, view: v, mirror: it.kind === "cam" && cam.facing === "user", W, H, stack, t: fi.t, tSrc: fi.tSrc, frame: fi.frame, fps: G.fps,
       animating: fi.animating, ...sigInfo(it, v, fi.srcT, fi.t, W, H), sync: false, isVideo: it.kind === "vid", live: it.kind === "cam", still: it.kind === "img", srcKey: it.id, mapSrc: it.kind === "cam" ? null : it.id, mapT: fi.srcT, cutMask: t => cutMaskAt(it, t), cutRev: it.cut ? it.cut.rev : 0, frameKey: it.id + ":" + fi.frame + ":" + (it.kind === "img" ? 0 : srcKey),
       meta: it.meta, viewGuide, bypass: showOrig, pickDets: pickFn(it, fi.srcT), post: it.kind === "vid" ? (x, w, h) => drawMarker(x, w, h, it, v, fi.srcT, G.fps, markerColor()) : null });
-    E.present(tex);
+    E.present(tex); gpuJob = { f: E.gl.fenceSync(E.gl.SYNC_GPU_COMMANDS_COMPLETE, 0), t: t0 }; E.gl.flush();
     if (cam.rec) cam.recDraw();
     frameCount++;
   } catch (e) { console.error(e); toast("Error al dibujar: " + (e.message || e), 5000); }
@@ -206,12 +209,13 @@ requestAnimationFrame(loop);
 function adaptQuality(it) {
   if (G.prev !== "auto") return; const moving = it.kind !== "img" || hasAnim(); if (!moving) return;
   const t = now(); if (t - lastScaleChange < 1200) return;
-  if (emaMs > 45 && autoScale > 0.35) { autoScale = Math.max(0.35, autoScale * 0.8); lastScaleChange = t; }
-  else if (emaMs < 16 && autoScale < 1) { autoScale = Math.min(1, autoScale * 1.15); lastScaleChange = t; }
+  const ms = Math.max(emaMs, gpuMs); // lo que tarda de verdad, contando la placa
+  if (ms > 55 && autoScale > 0.35) { autoScale = Math.max(0.35, autoScale * 0.8); lastScaleChange = t; }
+  else if (ms < 22 && autoScale < 1) { autoScale = Math.min(1, autoScale * 1.15); lastScaleChange = t; }
 }
 function updateStat() {
   const it = item(); if (!it) { $("stat").textContent = ""; return; }
-  const [W, H] = previewDims(it); $("stat").innerHTML = W + "×" + H + " · " + Math.round(emaMs) + " ms" + (self.crossOriginIsolated ? "" : "");
+  const [W, H] = previewDims(it); $("stat").innerHTML = W + "×" + H + " · " + Math.round(Math.max(emaMs, gpuMs)) + " ms" + (self.crossOriginIsolated ? "" : "");
   if (activeTab === "layers" && !selId) refreshLayerTimes();
   if (activeTab === "layers" && selId) refreshEditorStatus(); // cuántos mapas de IA hay guardados
 }
@@ -503,7 +507,7 @@ function closeEditor() { selIdBefore = selId; selId = null; catalogOpen = false;
 const ANIM_SHAPES = [["sin", "Seno"], ["tri", "Triángulo"], ["saw", "Rampa"], ["sq", "Cuadrada"], ["noise", "Ruido"], ["step", "Saltos"]];
 const FMT = { ev: v => (v > 0 ? "+" : "") + v.toFixed(2) + " EV", pm: v => (v > 0 ? "+" : "") + Math.round(v * 100), pm3: v => (v > 0 ? "+" : "") + (v * 100).toFixed(1) + "%", deg: v => Math.round(v) + "°", deg1: v => (+v).toFixed(1) + "°", sides: v => v < 2 ? "no" : Math.round(v) + " lados",
   px: v => v.toFixed(1) + " px", x: v => v.toFixed(2) + "×", int: v => String(Math.round(v)), fr: v => Math.round(v) + " cuadros", f30: v => v < 0.5 ? "no" : (v / 30).toFixed(2) + " s", frN: v => v <= 1 ? "todos" : Math.round(v) + " cuadros",
-  pct: v => Math.round(v * 100) + "%", sec: v => v.toFixed(2).replace(/0$/, "") + " s", bands: v => v <= 1 ? "continuo" : Math.round(v) + "", pct2: v => (v * 100).toFixed(2) + "%", hz: v => v.toFixed(2) + " Hz" };
+  pct: v => Math.round(v * 100) + "%", sec: v => v.toFixed(2).replace(/0$/, "") + " s", frA: v => v < 1 ? "auto" : v == 1 ? "todos" : Math.round(v) + " cuadros", x0: v => Math.round(v) + "×", secN: v => v < 0.1 ? "nunca" : (+v).toFixed(1) + " s", bands: v => v <= 1 ? "continuo" : Math.round(v) + "", pct2: v => (v * 100).toFixed(2) + "%", hz: v => v.toFixed(2) + " Hz" };
 const fmtVal = (d, v) => d.f && FMT[d.f] ? FMT[d.f](+v) : d.isf && (d.min < 0 || d.max > 1) ? (+v).toFixed(Math.abs(d.max - d.min) >= 20 ? 0 : Math.abs(d.max - d.min) >= 2 ? 1 : 3) : Math.round(v * 100) + "%";
 function paintRange(el) { el.style.setProperty("--p", ((el.value - el.min) / (el.max - el.min) * 100) + "%"); }
 function chipEl(label, pressed, color) { const b = document.createElement("button"); b.className = "chip"; b.setAttribute("aria-pressed", String(pressed)); if (color) { const s = document.createElement("i"); s.className = "sw8"; s.style.background = color; b.appendChild(s); } b.appendChild(document.createTextNode(label)); return b; }
@@ -518,6 +522,9 @@ function openEditor(id) {
   head.querySelector('[data-a="back"]').addEventListener("click", closeEditor); ed.appendChild(head);
   const desc = document.createElement("p"); desc.className = "note"; desc.textContent = d.desc + (d.video ? " Se ve en la vista previa renderizada y al exportar." : ""); ed.appendChild(desc);
   if (L.type === "isf") isfBlock(L, ed, guides);
+  if (L.type === "particles" && !E.f32RT) { const n = document.createElement("p"); n.className = "note"; n.textContent = "La placa de este equipo no permite guardar posiciones con la precisión que hace falta: acá las partículas no se ven."; ed.appendChild(n); }
+  if (L.type === "lut") { const r = document.createElement("div"); r.className = "acts"; const b = document.createElement("button"); b.className = "act pri"; b.textContent = L.p.lut ? "Cambiar LUT" : "Abrir .cube"; const n = document.createElement("span"); n.className = "note"; n.textContent = L.p.lutName || (L.p.lut ? "LUT cargada" : "Todavía no cargaste ninguna."); const fi = document.createElement("input"); fi.type = "file"; fi.hidden = true;
+    fi.addEventListener("change", async () => { const q = fi.files[0]; if (!q) return; try { if (q.size > 30e6) throw new Error("es demasiado grande"); const l = parseCube(await q.text()); L.p.lut = l.data; L.p.lutName = l.name || q.name.replace(/\.cube$/i, ""); commit(); changed(true); openEditor(L.id); } catch (e) { toast("No se pudo usar esa LUT: " + e.message, 5000); } }); b.addEventListener("click", () => fi.click()); r.append(b, fi, n); ed.appendChild(r); }
   if (L.type === "clones" && item() && item().kind === "vid") { const b = document.createElement("button"); b.className = "act pri"; b.textContent = "Elegir objetos en el video"; b.style.alignSelf = "flex-start";
     b.addEventListener("click", () => ED.openEdit("objs")); ed.appendChild(b); }
   if (d.kind === "ml" || L.type === "g_depth" || L.type === "g_seg") { const st = document.createElement("p"); st.className = "note warn"; st.id = "edStatus"; ed.appendChild(st);
@@ -686,7 +693,7 @@ function sourceBox(box, L, pd, inp, paint, redraw, guides) {
       if (L.grp) for (const n of [1, 2, 3]) opt("mac:" + L.grp + ":m" + n, "Control " + n + " del grupo");
       for (const [v, l] of VALUES) if (v === "clip" || (item() && item().kind === "vid")) opt(v, l);
       for (const g of guides) opt("avg:" + g.id, "Cuánto ocupa: " + layerName(g), true);
-      for (const b of above) if (b.type === "blobs") for (const [v, l] of BLOB_VALUES) opt("blob:" + b.id + ":" + v, layerName(b) + ": " + l); }
+      for (const b of above) if (b.type === "blobs" || (b.type === "g_seg" && b.p.target !== "pick")) for (const [v, l] of BLOB_VALUES) opt("blob:" + b.id + ":" + v, layerName(b) + ": " + l); }
     const dark = kind === "map" ? "En lo oscuro" : "Con señal en 0", light = kind === "map" ? "En lo claro" : "Con señal en 1";
     miniRange(box, dark, () => a.lo, v => a.lo = v, pd.min, pd.max, pd.step, v => fmtVal(pd, v)); miniRange(box, light, () => a.hi, v => a.hi = v, pd.min, pd.max, pd.step, v => fmtVal(pd, v));
     miniRange(box, "Curva", () => a.g || 1, v => a.g = v, 0.25, 4, 0.05, v => v.toFixed(2) + "×"); if (kind === "val") miniRange(box, "Suavizado", () => a.sm || 0, v => a.sm = v, 0, 1, 0.01, v => Math.round(v * 100) + "%");
@@ -868,7 +875,9 @@ async function renderVideo(it, kind) {
   const audio = kind === "final" && !isPhoto && speed === 1 && it.info && it.info.at ? { track: it.info.at, start: a0, end: a1 } : null;
   E.canvas.width = W; E.canvas.height = H;
   let warn = ""; const writer = await VideoWriter.create({ canvas: E.canvas, W, H, fps, audio, onWarn: w => warn = w, sync: () => E.finish() });
-  R.reset(); const texs = Array.from({ length: sub + 1 }, () => E.sourceTex(null, dw, dh)); let photoTex = null;
+  if (!isPhoto && !vread() && times.length >= 24 && it.info && it.info.mb && it.info.vt) { const a = E.sourceTex(null, dw, dh), b = E.tex(dw, dh, "rgba8", true); E.live.delete(b); await pickReader(it, times, dw, dh, (fr, rot) => E.uploadFrame(b, fr, rot), c => E.upload(a, c), () => E.finish()); E.destroy(a); E.destroy(b); }
+  let direct = !isPhoto && it.info && it.info.mb && it.info.vt && vread() === "gpu"; const mkTex = () => { if (!direct) return E.sourceTex(null, dw, dh); const t = E.tex(dw, dh, "rgba8", true); E.live.delete(t); return t; };
+  R.reset(); const texs = Array.from({ length: sub + 1 }, mkTex); let photoTex = null;
   if (isPhoto) { photoTex = E.sourceTex(null, it.w, it.h); E.upload(photoTex, it.bitmap); }
   const t0 = now(); let i = 0, j = 0, group = [];
   const scaleV = v => ({ cx: v.cx * s, cy: v.cy * s, sw: v.sw * s, sh: v.sh * s, angle: v.angle, fill: v.fill, w: v.w && v.w * s, h: v.h && v.h * s });
@@ -883,11 +892,14 @@ async function renderVideo(it, kind) {
   };
   try {
     if (isPhoto) { for (let q = 0; q < n; q++) { if (cancelReq) break; await step([q / fps]); } }
-    else for await (const fr of readFrames(it, times, dw, dh, video)) {
+    else { let done = 0; const next = async () => { group.push(times[i * (sub + 1) + j]); j++; if (j === sub + 1) { await step(group); group = []; j = 0; } };
+      if (direct) try { for await (const q of readToGpu(it, times, (fr, rot) => E.uploadFrame(texs[j], fr, rot))) { if (cancelReq) break; done = q + 1; await next(); if (i >= n) break; } }
+        catch (e) { if (e.encHang) throw e; console.warn("Lectura directa no disponible, sigo con lienzo:", e.message || e); direct = false; if (done < 3) setVread("canvas"); for (let z = 0; z < texs.length; z++) { E.destroy(texs[z]); texs[z] = mkTex(); } done -= j; j = 0; group = []; }
+      if (!cancelReq && !direct && i < n) for await (const fr of readFrames(it, times.slice(done), dw, dh, video)) {
       if (cancelReq) break;
       E.upload(texs[j], fr.img); group.push(times[i * (sub + 1) + j]); j++;
       if (j === sub + 1) { await step(group); group = []; j = 0; if (i >= n) break; }
-    }
+    } }
     if (cancelReq) { await writer.cancel(); return null; }
     const res = await writer.finish();
     const name = "turing-" + baseName(it) + (kind !== "final" ? "-vista" : "") + "-" + stamp() + "." + res.ext;
@@ -966,7 +978,7 @@ $("benchBtn").addEventListener("click", async () => {
   busy = false; $("prog").hidden = true; R.reset(); srcKey = null; dirty = true; deviceInfo();
 });
 $("benchCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("benchOut").textContent); toast("Resultados copiados: pegámelos en el chat."); } catch { toast("No se pudo copiar: seleccioná el texto y copialo a mano."); } });
-$("benchApply").addEventListener("click", () => { if (!benchRes) return; const r = recommend(benchRes); G.prev = r.prev; autoScale = r.autoScale; ML.settings.ep = G.ep = "auto";
+$("benchApply").addEventListener("click", () => { if (!benchRes) return; const r = recommend(benchRes); G.prev = r.prev; autoScale = r.autoScale; if (r.size) G.size = r.size; if (r.vread) setVread(r.vread); ML.settings.ep = G.ep = "auto";
   ML.saveProfile({ ep: r.ep, autoScale: r.autoScale, sortGpu: r.sortGpu }); sortPref.gpu = r.sortGpu; R.reset(); ML.resetModels(); persist(); syncUI(); toast(r.text, 6000); });
 $("clearModels").addEventListener("click", async () => { try { await caches.delete("turing-vision-models"); ML.resetModels(); toast("Modelos borrados: se vuelven a bajar cuando haga falta."); } catch { toast("No se pudo borrar la caché."); } });
 
@@ -988,7 +1000,7 @@ function syncUI() {
   $("fsSeekBox").hidden = !isVid; if (fsOn && !item()) fsExit();
   $("playBtn").hidden = !(isVid || anim); $("playBtn").textContent = (isVid ? !video.paused : photoPlay) ? "❚❚" : "▶";
   chipRow($("fmtChips"), FORMATS, () => G.fmt, v => G.fmt = v);
-  chipRow($("sizeChips"), [[1080, "Instagram (1080)"], [2160, "Alta (2160)"]], () => G.size, v => G.size = +v);
+  chipRow($("sizeChips"), [[720, "Liviana (720)"], [1080, "Instagram (1080)"], [2160, "Alta (2160)"]], () => G.size, v => G.size = +v);
   chipRow($("fpsChips"), [[24, "24"], [30, "30"], [60, "60"]], () => G.fps, v => G.fps = +v);
   chipRow($("qualChips"), [["auto", "Auto"], ["fast", "Rápida"], ["normal", "Normal"], ["max", "Máxima"]], () => G.prev, v => G.prev = v);
   chipRow($("bitChips"), [[8, "8 bits"], [16, "16 bits"]], () => G.bits, v => { G.bits = +v; setBits(); R.reset(); });
